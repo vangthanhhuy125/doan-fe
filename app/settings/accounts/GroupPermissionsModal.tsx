@@ -1,22 +1,29 @@
 'use client';
 
-import { useState } from "react";
-import { 
-  X, 
-  ShieldCheck, 
-  Check, 
-  CheckCircle2, 
-  Info, 
-  FileText, 
-  Calendar, 
-  Award, 
-  Users, 
-  UserCheck, 
-  Layers, 
-  Settings 
-} from "lucide-react";
+import { useState } from 'react';
+import {
+  X,
+  ShieldCheck,
+  Check,
+  CheckCircle2,
+  Info,
+  FileText,
+  Calendar,
+  Award,
+  Users,
+  UserCheck,
+  Layers,
+  Settings,
+  Home,
+  ListPlus,
+  CheckSquare,
+  ClipboardCheck,
+  BarChart3,
+  UserCog,
+} from 'lucide-react';
 
 export type PermissionAction = 'view' | 'create' | 'edit' | 'delete';
+export type PermissionScope = 'system' | 'clpi';
 
 export interface ModulePermissionState {
   view: boolean;
@@ -37,6 +44,26 @@ export const SIDEBAR_MENU_ITEMS = [
   { id: 'cai-dat', name: 'Cài đặt hệ thống', icon: Settings },
 ];
 
+export const CLPI_SIDEBAR_MENU_ITEMS = [
+  { id: 'clpi-dashboard', name: 'Trang chủ cán bộ', icon: Home },
+  { id: 'clpi-tasks', name: 'Công việc của tôi', icon: CheckSquare },
+  { id: 'clpi-reports', name: 'Báo cáo công tác tháng', icon: FileText },
+  { id: 'clpi-self-eval', name: 'Tự đánh giá CLPI', icon: Award },
+  { id: 'clpi-evaluations', name: 'Hồ sơ đánh giá đã nộp', icon: FileText },
+  { id: 'clpi-results', name: 'Kết quả CLPI cá nhân', icon: Award },
+  { id: 'clpi-assign-tasks', name: 'Quản lý & Giao việc', icon: ListPlus },
+  { id: 'clpi-reviews', name: 'Hồ sơ chờ đánh giá', icon: ClipboardCheck },
+  { id: 'clpi-unit-dashboard', name: 'Đơn vị của tôi', icon: Users },
+  { id: 'clpi-admin-dashboard', name: 'Bảng điều khiển BTV', icon: BarChart3 },
+  { id: 'clpi-cycles', name: 'Chu kỳ đánh giá', icon: Calendar },
+  { id: 'clpi-indicators', name: 'Bộ chỉ số & Trọng số', icon: Layers },
+  { id: 'clpi-personnel', name: 'Quản lý nhân sự', icon: UserCog },
+  { id: 'clpi-analytics', name: 'Báo cáo & Thống kê', icon: FileText },
+];
+
+export const getMenuItemsByScope = (scope: PermissionScope = 'system') =>
+  scope === 'clpi' ? CLPI_SIDEBAR_MENU_ITEMS : SIDEBAR_MENU_ITEMS;
+
 export const checkPermission = (
   userPermissions: string[] | undefined,
   moduleId: string,
@@ -44,7 +71,7 @@ export const checkPermission = (
 ): boolean => {
   if (!userPermissions || !Array.isArray(userPermissions)) return false;
   if (userPermissions.includes(`${moduleId}:${action}`)) return true;
-  const hasExplicit = userPermissions.some(p => p.startsWith(`${moduleId}:`));
+  const hasExplicit = userPermissions.some((p) => p.startsWith(`${moduleId}:`));
   if (!hasExplicit && userPermissions.includes(moduleId)) {
     return true;
   }
@@ -53,18 +80,18 @@ export const checkPermission = (
 
 interface Props {
   group: any;
+  scope?: PermissionScope;
   onClose: () => void;
   onSavePermissions: (groupId: string | number, permissions: string[]) => void;
 }
 
-// Component Checkbox nhỏ gọn, kích thước chuẩn 16x16px
-function ColorCheckbox({ 
-  checked, 
-  activeClass, 
-  hoverClass 
-}: { 
-  checked: boolean; 
-  activeClass: string; 
+function ColorCheckbox({
+  checked,
+  activeClass,
+  hoverClass,
+}: {
+  checked: boolean;
+  activeClass: string;
   hoverClass: string;
 }) {
   return (
@@ -80,36 +107,45 @@ function ColorCheckbox({
   );
 }
 
-export default function GroupPermissionsModal({ group, onClose, onSavePermissions }: Props) {
-  const [permissionsState, setPermissionsState] = useState<Record<string, ModulePermissionState>>(() => {
-    const raw: string[] = group?.permissions || [];
-    const state: Record<string, ModulePermissionState> = {};
+export default function GroupPermissionsModal({
+  group,
+  scope = 'system',
+  onClose,
+  onSavePermissions,
+}: Props) {
+  const menuItems = getMenuItemsByScope(scope);
 
-    SIDEBAR_MENU_ITEMS.forEach(item => {
-      const hasExplicit = raw.some(p => p.startsWith(`${item.id}:`));
-      if (hasExplicit) {
-        state[item.id] = {
-          view: raw.includes(`${item.id}:view`),
-          create: raw.includes(`${item.id}:create`),
-          edit: raw.includes(`${item.id}:edit`),
-          delete: raw.includes(`${item.id}:delete`),
-        };
-      } else {
-        const isLegacySelected = raw.includes(item.id);
-        state[item.id] = {
-          view: isLegacySelected,
-          create: isLegacySelected,
-          edit: isLegacySelected,
-          delete: isLegacySelected,
-        };
-      }
-    });
+  const [permissionsState, setPermissionsState] = useState<Record<string, ModulePermissionState>>(
+    () => {
+      const raw: string[] = group?.permissions || [];
+      const state: Record<string, ModulePermissionState> = {};
 
-    return state;
-  });
+      menuItems.forEach((item) => {
+        const hasExplicit = raw.some((p) => p.startsWith(`${item.id}:`));
+        if (hasExplicit) {
+          state[item.id] = {
+            view: raw.includes(`${item.id}:view`),
+            create: raw.includes(`${item.id}:create`),
+            edit: raw.includes(`${item.id}:edit`),
+            delete: raw.includes(`${item.id}:delete`),
+          };
+        } else {
+          const isLegacySelected = raw.includes(item.id);
+          state[item.id] = {
+            view: isLegacySelected,
+            create: isLegacySelected,
+            edit: isLegacySelected,
+            delete: isLegacySelected,
+          };
+        }
+      });
+
+      return state;
+    }
+  );
 
   const handleToggleAction = (moduleId: string, action: PermissionAction) => {
-    setPermissionsState(prev => {
+    setPermissionsState((prev) => {
       const current = prev[moduleId] || { view: false, create: false, edit: false, delete: false };
       const nextVal = !current[action];
       const updated = { ...current, [action]: nextVal };
@@ -128,7 +164,7 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
   };
 
   const handleToggleRow = (moduleId: string) => {
-    setPermissionsState(prev => {
+    setPermissionsState((prev) => {
       const current = prev[moduleId] || { view: false, create: false, edit: false, delete: false };
       const isFull = current.view && current.create && current.edit && current.delete;
       const nextVal = !isFull;
@@ -139,19 +175,24 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
           create: nextVal,
           edit: nextVal,
           delete: nextVal,
-        }
+        },
       };
     });
   };
 
   const handleToggleColumn = (action: PermissionAction) => {
-    setPermissionsState(prev => {
-      const allChecked = SIDEBAR_MENU_ITEMS.every(item => prev[item.id]?.[action]);
+    setPermissionsState((prev) => {
+      const allChecked = menuItems.every((item) => prev[item.id]?.[action]);
       const nextVal = !allChecked;
       const updated: Record<string, ModulePermissionState> = {};
 
-      SIDEBAR_MENU_ITEMS.forEach(item => {
-        const current = prev[item.id] || { view: false, create: false, edit: false, delete: false };
+      menuItems.forEach((item) => {
+        const current = prev[item.id] || {
+          view: false,
+          create: false,
+          edit: false,
+          delete: false,
+        };
         const row = { ...current, [action]: nextVal };
 
         if (action !== 'view' && nextVal) {
@@ -172,7 +213,7 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
 
   const handleBulkSetAll = (mode: 'full' | 'viewOnly' | 'none') => {
     const updated: Record<string, ModulePermissionState> = {};
-    SIDEBAR_MENU_ITEMS.forEach(item => {
+    menuItems.forEach((item) => {
       updated[item.id] = {
         view: mode === 'full' || mode === 'viewOnly',
         create: mode === 'full',
@@ -200,16 +241,18 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
     onSavePermissions(group._id || group.id, Array.from(new Set(finalPermissions)));
 
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('permissions_updated'));
+      window.dispatchEvent(
+        new Event(scope === 'clpi' ? 'clpi_permissions_updated' : 'permissions_updated')
+      );
     }
 
     onClose();
   };
 
   const isColChecked = (action: PermissionAction) =>
-    SIDEBAR_MENU_ITEMS.length > 0 && SIDEBAR_MENU_ITEMS.every(item => permissionsState[item.id]?.[action]);
+    menuItems.length > 0 && menuItems.every((item) => permissionsState[item.id]?.[action]);
 
-  const allModulesChecked = SIDEBAR_MENU_ITEMS.every(item => {
+  const allModulesChecked = menuItems.every((item) => {
     const s = permissionsState[item.id];
     return s?.view && s?.create && s?.edit && s?.delete;
   });
@@ -217,30 +260,32 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150 text-slate-800">
       <div className="bg-white w-full max-w-2xl rounded-2xl shadow-xl overflow-hidden border border-slate-200 flex flex-col max-h-[90vh]">
-        {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#0054a5] flex items-center justify-center">
               <ShieldCheck size={20} />
             </div>
             <div>
-              <h3 className="font-bold text-base text-slate-900">Phân quyền chức năng</h3>
+              <h3 className="font-bold text-base text-slate-900">
+                {scope === 'clpi'
+                  ? 'Phân quyền menu sidebar module CLPI'
+                  : 'Phân quyền chức năng hệ thống'}
+              </h3>
               <p className="text-xs text-slate-500 font-medium">
                 Nhóm quyền: <span className="text-[#0054a5] font-semibold">{group?.name}</span>
               </p>
             </div>
           </div>
 
-          <button 
+          <button
             type="button"
-            onClick={onClose} 
+            onClick={onClose}
             className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors border-none bg-transparent cursor-pointer"
           >
             <X size={18} />
           </button>
         </div>
 
-        {/* Thanh thao tác nhanh */}
         <div className="px-6 py-2.5 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between shrink-0 text-xs">
           <span className="text-slate-400 font-medium">Thao tác nhanh:</span>
           <div className="flex items-center gap-1.5">
@@ -268,19 +313,19 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
           </div>
         </div>
 
-        {/* Bảng phân quyền Ma trận */}
         <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
           <div className="overflow-y-auto flex-1 px-6 py-2">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider select-none">
-                  <th className="py-3 px-2 text-slate-400">Chức năng</th>
-                  
-                  {/* Cột Xem - Xanh dương */}
-                  <th 
+                  <th className="py-3 px-2 text-slate-400">
+                    {scope === 'clpi' ? 'Mục menu sidebar CLPI' : 'Chức năng'}
+                  </th>
+
+                  <th
                     onClick={() => handleToggleColumn('view')}
                     className="py-3 px-2 w-16 text-center cursor-pointer text-blue-600 hover:text-blue-800 transition-colors"
-                    title="Bấm để chọn/bỏ chọn tất cả"
+                    title="Bấm để chọn hoặc bỏ chọn tất cả"
                   >
                     <div className="flex flex-col items-center gap-1.5">
                       <span>Xem</span>
@@ -292,11 +337,10 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                     </div>
                   </th>
 
-                  {/* Cột Thêm - Xanh lá */}
-                  <th 
+                  <th
                     onClick={() => handleToggleColumn('create')}
                     className="py-3 px-2 w-16 text-center cursor-pointer text-emerald-600 hover:text-emerald-800 transition-colors"
-                    title="Bấm để chọn/bỏ chọn tất cả"
+                    title="Bấm để chọn hoặc bỏ chọn tất cả"
                   >
                     <div className="flex flex-col items-center gap-1.5">
                       <span>Thêm</span>
@@ -308,11 +352,10 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                     </div>
                   </th>
 
-                  {/* Cột Sửa - Cam vàng */}
-                  <th 
+                  <th
                     onClick={() => handleToggleColumn('edit')}
                     className="py-3 px-2 w-16 text-center cursor-pointer text-amber-600 hover:text-amber-800 transition-colors"
-                    title="Bấm để chọn/bỏ chọn tất cả"
+                    title="Bấm để chọn hoặc bỏ chọn tất cả"
                   >
                     <div className="flex flex-col items-center gap-1.5">
                       <span>Sửa</span>
@@ -324,11 +367,10 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                     </div>
                   </th>
 
-                  {/* Cột Xóa - Đỏ */}
-                  <th 
+                  <th
                     onClick={() => handleToggleColumn('delete')}
                     className="py-3 px-2 w-16 text-center cursor-pointer text-rose-600 hover:text-rose-800 transition-colors"
-                    title="Bấm để chọn/bỏ chọn tất cả"
+                    title="Bấm để chọn hoặc bỏ chọn tất cả"
                   >
                     <div className="flex flex-col items-center gap-1.5">
                       <span>Xóa</span>
@@ -340,11 +382,10 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                     </div>
                   </th>
 
-                  {/* Cột Tất cả - Xám đậm */}
-                  <th 
+                  <th
                     onClick={() => handleBulkSetAll(allModulesChecked ? 'none' : 'full')}
                     className="py-3 px-2 w-16 text-center cursor-pointer text-slate-700 hover:text-slate-900 transition-colors"
-                    title="Chọn/bỏ tất cả chức năng"
+                    title="Chọn hoặc bỏ chọn tất cả chức năng"
                   >
                     <div className="flex flex-col items-center gap-1.5">
                       <span>Tất cả</span>
@@ -358,17 +399,18 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
-                {SIDEBAR_MENU_ITEMS.map((item) => {
-                  const current = permissionsState[item.id] || { view: false, create: false, edit: false, delete: false };
+                {menuItems.map((item) => {
+                  const current = permissionsState[item.id] || {
+                    view: false,
+                    create: false,
+                    edit: false,
+                    delete: false,
+                  };
                   const isFull = current.view && current.create && current.edit && current.delete;
                   const Icon = item.icon;
 
                   return (
-                    <tr 
-                      key={item.id} 
-                      className="hover:bg-slate-50/70 transition-colors group"
-                    >
-                      {/* Tên chức năng kèm icon */}
+                    <tr key={item.id} className="hover:bg-slate-50/70 transition-colors group">
                       <td className="py-2.5 px-2">
                         <div className="flex items-center gap-2.5">
                           <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 group-hover:bg-blue-50 group-hover:text-[#0054a5] flex items-center justify-center transition-colors">
@@ -380,9 +422,8 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                         </div>
                       </td>
 
-                      {/* Cột Xem: Xanh dương */}
-                      <td 
-                        onClick={() => handleToggleAction(item.id, 'view')} 
+                      <td
+                        onClick={() => handleToggleAction(item.id, 'view')}
                         className="py-2.5 px-2 text-center cursor-pointer"
                       >
                         <ColorCheckbox
@@ -392,9 +433,8 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                         />
                       </td>
 
-                      {/* Cột Thêm: Xanh lá */}
-                      <td 
-                        onClick={() => handleToggleAction(item.id, 'create')} 
+                      <td
+                        onClick={() => handleToggleAction(item.id, 'create')}
                         className="py-2.5 px-2 text-center cursor-pointer"
                       >
                         <ColorCheckbox
@@ -404,9 +444,8 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                         />
                       </td>
 
-                      {/* Cột Sửa: Cam vàng */}
-                      <td 
-                        onClick={() => handleToggleAction(item.id, 'edit')} 
+                      <td
+                        onClick={() => handleToggleAction(item.id, 'edit')}
                         className="py-2.5 px-2 text-center cursor-pointer"
                       >
                         <ColorCheckbox
@@ -416,9 +455,8 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                         />
                       </td>
 
-                      {/* Cột Xóa: Đỏ hồng */}
-                      <td 
-                        onClick={() => handleToggleAction(item.id, 'delete')} 
+                      <td
+                        onClick={() => handleToggleAction(item.id, 'delete')}
                         className="py-2.5 px-2 text-center cursor-pointer"
                       >
                         <ColorCheckbox
@@ -428,9 +466,8 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
                         />
                       </td>
 
-                      {/* Cột Tất cả hàng: Xám đậm */}
-                      <td 
-                        onClick={() => handleToggleRow(item.id)} 
+                      <td
+                        onClick={() => handleToggleRow(item.id)}
                         className="py-2.5 px-2 text-center cursor-pointer"
                       >
                         <ColorCheckbox
@@ -446,17 +483,16 @@ export default function GroupPermissionsModal({ group, onClose, onSavePermission
             </table>
           </div>
 
-          {/* Footer nút hành động */}
           <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2.5 shrink-0">
-            <button 
-              type="button" 
-              onClick={onClose} 
+            <button
+              type="button"
+              onClick={onClose}
               className="px-4 py-2 rounded-xl font-semibold text-slate-500 hover:bg-slate-200/60 transition-all text-xs border-none outline-none cursor-pointer"
             >
               Hủy
             </button>
-            <button 
-              type="submit" 
+            <button
+              type="submit"
               className="px-6 py-2 bg-[#0054a5] hover:bg-blue-700 text-white rounded-xl font-bold shadow-md shadow-blue-500/20 transition-all text-xs flex items-center gap-1.5 border-none outline-none cursor-pointer active:scale-95"
             >
               <CheckCircle2 size={15} />

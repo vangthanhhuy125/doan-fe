@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   FileText,
   CheckCircle2,
@@ -16,7 +17,10 @@ import {
   FileSpreadsheet,
   Loader2,
   Sparkles,
+  ShieldAlert,
+  ArrowLeft,
 } from 'lucide-react';
+import { useClpiPermissions } from '@/hooks/useClpiPermissions';
 
 const getClassification = (score: number) => {
   if (score >= 90) return { label: 'Xuất sắc', color: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
@@ -34,6 +38,9 @@ const PRIORITY_BADGES: Record<string, { label: string; style: string }> = {
 };
 
 export default function OfficerDashboardPage() {
+  const router = useRouter();
+  const { loading: permLoading, canView } = useClpiPermissions('clpi-dashboard');
+
   const [loading, setLoading] = useState(true);
   const [officerName, setOfficerName] = useState<string>('');
   const [cycleInfo, setCycleInfo] = useState<{
@@ -86,69 +93,120 @@ export default function OfficerDashboardPage() {
     trends: [],
   });
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
+    try {
+      const token = localStorage.getItem('token') || '';
+      let userId = '';
+
       try {
-        const token = localStorage.getItem('token') || '';
-        let userId = '';
-
-        try {
-          const userStr = localStorage.getItem('user');
-          if (userStr) {
-            const parsed = JSON.parse(userStr);
-            const u = parsed.user || parsed;
-            userId = String(u._id || u.id || u.user_id || '').trim();
-            if (u.full_name || u.displayName || u.name) {
-              setOfficerName(u.full_name || u.displayName || u.name);
-            }
-          }
-        } catch {}
-
-        const headers: Record<string, string> = {};
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        if (userId) headers['x-user-id'] = userId;
-
-        const apiUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
-        const res = await fetch(`${apiUrl}/clpi/dashboard`, { headers });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data.officerName) setOfficerName(data.officerName);
-
-          if (data.cycle) {
-            setCycleInfo({
-              name: data.cycle.name || '',
-              deadline: data.cycle.selfDeadline || data.cycle.deadline || '',
-              isActive: data.cycle.status !== 'LOCKED',
-            });
-          } else {
-            setCycleInfo({ name: '', deadline: '', isActive: false });
-          }
-
-          if (data.evaluationStatus) setEvaluationStatus(data.evaluationStatus);
-          setEvaluationId(data.evaluationId || '');
-          if (data.kpi) setKpi(data.kpi);
-          if (Array.isArray(data.processSteps)) setProcessSteps(data.processSteps);
-          setUpcomingTasks(Array.isArray(data.upcomingTasks) ? data.upcomingTasks : []);
-          if (data.lastResult) {
-            setLastResult({
-              cycleName: data.lastResult.cycleName || '',
-              clpiScore: Number(data.lastResult.clpiScore || 0),
-              hasResult: Boolean(data.lastResult.hasResult),
-              indicators: Array.isArray(data.lastResult.indicators) ? data.lastResult.indicators : [],
-              trends: Array.isArray(data.lastResult.trends) ? data.lastResult.trends : [],
-            });
+        const userStr = localStorage.getItem('user');
+        if (userStr) {
+          const parsed = JSON.parse(userStr);
+          const u = parsed.user || parsed;
+          userId = String(u.user_id || u._id || u.id || '').trim();
+          if (u.full_name || u.displayName || u.name) {
+            setOfficerName(u.full_name || u.displayName || u.name);
           }
         }
-      } catch (e) {
-        console.error(e);
-      } finally {
-        setLoading(false);
-      }
-    };
+      } catch {}
 
-    fetchDashboardData();
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      if (userId) headers['x-user-id'] = userId;
+
+      const selectedCycleId = localStorage.getItem('clpi_selected_cycle') || '';
+      const apiUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+      const query = selectedCycleId ? `?cycleId=${encodeURIComponent(selectedCycleId)}` : '';
+      const res = await fetch(`${apiUrl}/clpi/dashboard${query}`, { headers });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.officerName) setOfficerName(data.officerName);
+
+        if (data.cycle) {
+          setCycleInfo({
+            name: data.cycle.name || '',
+            deadline: data.cycle.selfDeadline || data.cycle.deadline || '',
+            isActive: data.cycle.status !== 'LOCKED',
+          });
+        } else {
+          setCycleInfo({ name: '', deadline: '', isActive: false });
+        }
+
+        if (data.evaluationStatus) setEvaluationStatus(data.evaluationStatus);
+        setEvaluationId(data.evaluationId || '');
+        if (data.kpi) setKpi(data.kpi);
+        if (Array.isArray(data.processSteps)) setProcessSteps(data.processSteps);
+        setUpcomingTasks(Array.isArray(data.upcomingTasks) ? data.upcomingTasks : []);
+        if (data.lastResult) {
+          setLastResult({
+            cycleName: data.lastResult.cycleName || '',
+            clpiScore: Number(data.lastResult.clpiScore || 0),
+            hasResult: Boolean(data.lastResult.hasResult),
+            indicators: Array.isArray(data.lastResult.indicators) ? data.lastResult.indicators : [],
+            trends: Array.isArray(data.lastResult.trends) ? data.lastResult.trends : [],
+          });
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    if (!permLoading && canView) {
+      fetchDashboardData();
+    } else if (!permLoading && !canView) {
+      setLoading(false);
+    }
+  }, [permLoading, canView, fetchDashboardData]);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      if (canView) fetchDashboardData();
+    };
+    window.addEventListener('clpi-cycle-changed', handleRefresh);
+    window.addEventListener('clpi_role_changed', handleRefresh);
+    return () => {
+      window.removeEventListener('clpi-cycle-changed', handleRefresh);
+      window.removeEventListener('clpi_role_changed', handleRefresh);
+    };
+  }, [canView, fetchDashboardData]);
+
+  if (permLoading || loading) {
+    return (
+      <div className="flex h-72 items-center justify-center bg-white rounded-3xl border border-slate-200">
+        <Loader2 className="h-8 w-8 animate-spin text-[#0054a5]" />
+      </div>
+    );
+  }
+
+  if (!canView) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-rose-100 shadow-xl p-8 text-center space-y-4">
+          <div className="w-16 h-16 rounded-2xl bg-rose-50 text-rose-600 mx-auto flex items-center justify-center">
+            <ShieldAlert size={34} />
+          </div>
+          <h2 className="text-xl font-black text-slate-900 uppercase tracking-tight">
+            Không có quyền truy cập
+          </h2>
+          <p className="text-sm text-slate-500 leading-relaxed">
+            Vai trò làm việc hiện tại của bạn không có quyền xem trang tổng quan CLPI.
+          </p>
+          <button
+            type="button"
+            onClick={() => router.push('/about')}
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-[#0054a5] hover:bg-blue-700 text-white font-bold rounded-2xl text-xs uppercase tracking-wider border-none cursor-pointer"
+          >
+            <ArrowLeft size={16} /> Về trang chủ hệ thống
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const targetEvalId = evaluationId || 'current';
 
@@ -172,14 +230,6 @@ export default function OfficerDashboardPage() {
 
   const primaryBtn = getSelfAssessmentButton();
   const classification = getClassification(lastResult.clpiScore);
-
-  if (loading) {
-    return (
-      <div className="flex h-72 items-center justify-center bg-white rounded-3xl border border-slate-200">
-        <Loader2 className="h-8 w-8 animate-spin text-[#0054a5]" />
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6 pb-12 text-slate-800 animate-in fade-in duration-200">
@@ -500,7 +550,7 @@ export default function OfficerDashboardPage() {
 
                 <Link
                   href={`/clpi-models/evaluations/${targetEvalId}/result`}
-                  className="w-full py-3 bg-[#0054a5] hover:bg-blue-700 text-white font-bold rounded-2xl text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all no-underline block text-center shadow-md shadow-blue-500/20"
+                  className="w-full py-3 bg-[#0054a5] hover:bg-blue-700 text-white font-bold rounded-2xl text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all no-underline text-center shadow-md shadow-blue-500/20"
                 >
                   <BarChart3 size={15} /> Xem bảng phân tích chi tiết
                 </Link>

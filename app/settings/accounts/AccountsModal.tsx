@@ -2,9 +2,9 @@
 
 import { useState, useRef, useEffect, useMemo } from "react";
 import { 
-  X, User, Trash2, AlertCircle, PlusCircle, Eye, FileEdit, Key, 
+  X, User, AlertCircle, PlusCircle, Eye, FileEdit, Key, 
   UserCheck, ChevronDown, Search, RotateCcw, ShieldCheck, AlertTriangle,
-  GraduationCap, Building2, Check, UserPlus
+  GraduationCap, Building2, Check, UserPlus, Layers
 } from "lucide-react";
 
 interface Props {
@@ -15,12 +15,12 @@ interface Props {
   onSave: (payload: any) => Promise<boolean | void>;
   nhanSuList?: any[];
   groupsList?: any[];
+  clpiGroupsList?: any[];
   accountsList?: any[];
 }
 
 const POPULAR_INTAKES = ["2021", "2022", "2023", "2024", "2025", "2026"];
 
-// 🟢 Hàm chuẩn hóa tiếng Việt không dấu
 const removeVietnameseTones = (str: string): string => {
   return str
     .normalize('NFD')
@@ -31,7 +31,6 @@ const removeVietnameseTones = (str: string): string => {
     .trim();
 };
 
-// 🟢 Sinh tên đăng nhập: [Tên] + [Chữ đầu họ và tên lót] + @cnpm (vd: Bùi Hữu Duy -> duybh@cnpm)
 const generateUsernameFromName = (fullName: string): string => {
   if (!fullName) return '';
   const clean = removeVietnameseTones(fullName).toLowerCase();
@@ -44,6 +43,18 @@ const generateUsernameFromName = (fullName: string): string => {
   return `${firstName}${initials}@cnpm`;
 };
 
+const extractInitialClpiGroupIds = (data: any): string[] => {
+  if (!data) return [];
+  if (Array.isArray(data.clpi_group_ids) && data.clpi_group_ids.length > 0) {
+    return data.clpi_group_ids.map((id: any) => String(id));
+  }
+  if (Array.isArray(data.clpiGroupIds) && data.clpiGroupIds.length > 0) {
+    return data.clpiGroupIds.map((id: any) => String(id));
+  }
+  const single = data.clpi_group_id || data.clpiGroupId;
+  return single ? [String(single)] : [];
+};
+
 export default function AccountsModal({ 
   mode, 
   data, 
@@ -52,6 +63,7 @@ export default function AccountsModal({
   onSave, 
   nhanSuList = [], 
   groupsList = [],
+  clpiGroupsList = [],
   accountsList = []
 }: Props) {
   const isView = mode === 'view';
@@ -67,12 +79,16 @@ export default function AccountsModal({
   const [selectedUserId, setSelectedUserId] = useState(data?.user_id || "");
   const [selectedPersonDetail, setSelectedPersonDetail] = useState<any>(null);
   const [selectedGroupId, setSelectedGroupId] = useState(data?.group_id || data?.groupId || data?.permission_id || "");
+  const [selectedClpiGroupIds, setSelectedClpiGroupIds] = useState<string[]>(() =>
+    extractInitialClpiGroupIds(data)
+  );
   const [username, setUsername] = useState(data?.username || "");
   const [password, setPassword] = useState(data?.password || (isAdd ? "123456" : ""));
   const [errorMessage, setErrorMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [currentAccounts, setCurrentAccounts] = useState<any[]>(accountsList);
+  const [fetchedClpiGroups, setFetchedClpiGroups] = useState<any[]>(clpiGroupsList);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -81,8 +97,29 @@ export default function AccountsModal({
     setSelectedUserId(data?.user_id || "");
     setUsername(data?.username || "");
     setSelectedGroupId(data?.group_id || data?.groupId || data?.permission_id || "");
+    setSelectedClpiGroupIds(extractInitialClpiGroupIds(data));
     setErrorMessage("");
   }, [data, isAdd]);
+
+  useEffect(() => {
+    if (clpiGroupsList && clpiGroupsList.length > 0) {
+      setFetchedClpiGroups(clpiGroupsList);
+    } else {
+      const apiUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+      if (!apiUrl) return;
+      fetch(`${apiUrl}/permissions?scope=clpi`)
+        .then(res => (res.ok ? res.json() : []))
+        .then(resData => {
+          if (Array.isArray(resData)) {
+            const filtered = resData
+              .filter((g: any) => g.scope === 'clpi')
+              .sort((a: any, b: any) => (a.order ?? 99) - (b.order ?? 99));
+            setFetchedClpiGroups(filtered);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [clpiGroupsList]);
 
   useEffect(() => {
     if (accountsList && accountsList.length > 0) {
@@ -215,6 +252,13 @@ export default function AccountsModal({
     setSearchNS("");
   };
 
+  const toggleClpiGroup = (groupId: string) => {
+    if (isView) return;
+    setSelectedClpiGroupIds(prev =>
+      prev.includes(groupId) ? prev.filter(id => id !== groupId) : [...prev, groupId]
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isView || isSubmitting) return;
@@ -226,9 +270,8 @@ export default function AccountsModal({
       return;
     }
 
-    // 🟢 BẮT BUỘC CHỌN NHÓM PHÂN QUYỀN
     if (!selectedGroupId) {
-      setErrorMessage("Vui lòng chọn nhóm người dùng (phân quyền) cho tài khoản!");
+      setErrorMessage("Vui lòng chọn nhóm người dùng hệ thống cho tài khoản!");
       return;
     }
 
@@ -240,6 +283,11 @@ export default function AccountsModal({
     setIsSubmitting(true);
     const sid = selectedPersonDetail?.student_id || data?.student_id || "";
     const cls = selectedPersonDetail?.class || data?.class || "";
+    const selectedClpiGroups = fetchedClpiGroups.filter((g: any) =>
+      selectedClpiGroupIds.includes(String(g._id || g.id))
+    );
+    const primaryClpiId = selectedClpiGroupIds[0] || null;
+    const clpiNames = selectedClpiGroups.map((g: any) => g.name).filter(Boolean);
 
     const payload = {
       ...data,
@@ -255,7 +303,13 @@ export default function AccountsModal({
       password: password || "123456",
       group_id: selectedGroupId,
       groupId: selectedGroupId,
-      permission_id: selectedGroupId
+      permission_id: selectedGroupId,
+      clpi_group_ids: selectedClpiGroupIds,
+      clpiGroupIds: selectedClpiGroupIds,
+      clpi_group_id: primaryClpiId,
+      clpiGroupId: primaryClpiId,
+      clpi_group_names: clpiNames,
+      clpi_group_name: clpiNames.join(', ') || null,
     };
 
     try {
@@ -279,7 +333,7 @@ export default function AccountsModal({
               <h3 className="text-xl font-black text-slate-800 tracking-tight">Xác nhận xóa?</h3>
               <p className="text-sm text-slate-500 leading-relaxed px-4">
                 Bạn có chắc chắn muốn thu hồi quyền truy cập của <br/>
-                <span className="font-bold text-red-600">"{data?.displayName}"</span>?
+                <span className="font-bold text-red-600">&quot;{data?.displayName}&quot;</span>?
               </p>
             </div>
           </div>
@@ -313,7 +367,7 @@ export default function AccountsModal({
           <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-full transition-colors border-none bg-transparent text-white cursor-pointer"><X size={20} /></button>
         </div>
 
-        <form ref={formRef} className="p-6 sm:p-8 space-y-5 overflow-visible" onSubmit={handleSubmit}>
+        <form ref={formRef} className="p-6 sm:p-8 space-y-5 overflow-visible max-h-[82vh] overflow-y-auto" onSubmit={handleSubmit}>
           {errorMessage && (
             <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex items-center gap-3 text-red-700 text-xs font-bold animate-in fade-in">
               <AlertTriangle size={18} className="shrink-0 text-red-500" />
@@ -321,7 +375,6 @@ export default function AccountsModal({
             </div>
           )}
 
-          {/* KHỐI CHỌN NHÂN SỰ VÀ BỘ LỌC 3-TRONG-1 */}
           <div className="space-y-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200 relative overflow-visible" ref={dropdownRef}>
             <div className="flex items-center justify-between">
               <label className={`text-[10px] font-bold uppercase ${labelColor} flex items-center gap-1.5`}>
@@ -334,10 +387,8 @@ export default function AccountsModal({
               )}
             </div>
 
-            {/* 🟢 3 BỘ LỌC CÙNG 1 HÀNG */}
             {isAdd && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                {/* 1. Lọc theo Khóa */}
                 <div className="relative">
                   <select
                     value={filterIntake}
@@ -356,7 +407,6 @@ export default function AccountsModal({
                   <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 </div>
 
-                {/* 2. Lọc theo Lớp / Chi đoàn */}
                 <div className="relative">
                   <select
                     value={filterClass}
@@ -372,7 +422,6 @@ export default function AccountsModal({
                   <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 </div>
 
-                {/* 3. Ô tìm kiếm tên / MSSV */}
                 <div className="relative">
                   <input
                     type="text"
@@ -386,7 +435,6 @@ export default function AccountsModal({
               </div>
             )}
 
-            {/* Ô BẤM CHỌN NHÂN SỰ */}
             <div className="relative pt-1 overflow-visible">
               <div
                 onClick={() => isOwnerEditable && setIsOpenDropdown(!isOpenDropdown)}
@@ -418,7 +466,6 @@ export default function AccountsModal({
                 )}
               </div>
 
-              {/* DROPDOWN KẾT QUẢ DANH SÁCH NHÂN SỰ */}
               {isOpenDropdown && isOwnerEditable && (
                 <div className="absolute top-full left-0 right-0 mt-1.5 bg-white rounded-2xl shadow-2xl border border-slate-200 z-[150] p-2 max-h-56 overflow-y-auto divide-y divide-slate-100 animate-in fade-in slide-in-from-top-1 duration-150">
                   {filteredNS.length > 0 ? (
@@ -460,10 +507,9 @@ export default function AccountsModal({
             </div>
           </div>
 
-          {/* NHÓM NGƯỜI DÙNG (PHÂN QUYỀN) - BẮT BUỘC CHỌN */}
           <div className="space-y-2">
             <label className={`text-[10px] font-bold uppercase ml-1 ${labelColor} flex items-center gap-1`}>
-              Nhóm người dùng (Phân quyền) <span className="text-red-500 font-bold">*</span>
+              Nhóm người dùng hệ thống <span className="text-red-500 font-bold">*</span>
             </label>
             <div className="relative">
               <select
@@ -475,19 +521,68 @@ export default function AccountsModal({
                   !selectedGroupId ? 'border-dashed border-amber-300 bg-amber-50/30' : 'border-transparent focus:bg-white'
                 } ${ringColor} disabled:opacity-70 font-bold ${!selectedGroupId ? 'text-gray-400' : 'text-slate-700'}`}
               >
-                <option value="">-- Chọn nhóm quyền phân bổ (Bắt buộc) --</option>
-                {groupsList.map((g: any) => (
-                  <option key={g._id || g.id} value={g._id || g.id} className="text-slate-700 font-bold">
-                    {g.name}
-                  </option>
-                ))}
+                <option value="">-- Chọn nhóm quyền hệ thống (Bắt buộc) --</option>
+                {groupsList
+                  .filter((g: any) => g.scope !== 'clpi')
+                  .map((g: any) => (
+                    <option key={g._id || g.id} value={g._id || g.id} className="text-slate-700 font-bold">
+                      {g.name}
+                    </option>
+                  ))}
               </select>
               <ShieldCheck size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
               {!isView && <ChevronDown size={18} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />}
             </div>
           </div>
 
-          {/* TÊN ĐĂNG NHẬP & MẬT KHẨU */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className={`text-[10px] font-bold uppercase ml-1 ${labelColor} flex items-center gap-1.5`}>
+                <Layers size={14} /> Nhóm quyền module CLPI (Chọn nhiều nhóm)
+              </label>
+              <span className="text-[11px] font-bold text-[#0054a5]">
+                Đã chọn: {selectedClpiGroupIds.length} nhóm
+              </span>
+            </div>
+
+            {fetchedClpiGroups.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 bg-gray-50 rounded-2xl border border-slate-200/80">
+                {fetchedClpiGroups.map((g: any) => {
+                  const gid = String(g._id || g.id);
+                  const checked = selectedClpiGroupIds.includes(gid);
+                  return (
+                    <label
+                      key={gid}
+                      onClick={() => toggleClpiGroup(gid)}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all select-none ${
+                        isView ? 'cursor-default opacity-80' : 'cursor-pointer'
+                      } ${
+                        checked
+                          ? 'bg-blue-50/90 border-[#0054a5] text-[#0054a5] shadow-2xs'
+                          : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      <div
+                        className={`w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0 transition-all ${
+                          checked
+                            ? 'bg-[#0054a5] text-white'
+                            : 'border border-slate-300 bg-white'
+                        }`}
+                      >
+                        {checked && <Check size={11} strokeWidth={3.2} />}
+                      </div>
+                      <span className="text-xs font-bold truncate">{g.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="p-3 bg-gray-50 rounded-2xl border border-dashed border-slate-200 text-xs text-slate-400 italic">
+                Chưa có nhóm quyền module CLPI nào được tạo...
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
               <label className={`text-[10px] font-bold uppercase ml-1 ${labelColor} flex items-center gap-1`}>

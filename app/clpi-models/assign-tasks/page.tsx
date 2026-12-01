@@ -11,11 +11,11 @@ export default function ClpiAssignTasksAdminPage() {
   const router = useRouter();
   const { isLoading: isPermLoading, isAdmin, canCreate, canEdit } = usePermissions('mo-hinh-clb');
 
-  // Chỉ BTV / Quản trị / Người có quyền tạo hoặc sửa trong phân hệ CLPI mới được truy cập
   const canManageTasks = isAdmin || canCreate || canEdit;
 
   const [tasks, setTasks] = useState<any[]>([]);
   const [personnelList, setPersonnelList] = useState<any[]>([]);
+  const [positionGroupsList, setPositionGroupsList] = useState<any[]>([]);
   const [programsList, setProgramsList] = useState<any[]>([]);
   const [cyclesList, setCyclesList] = useState<any[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
@@ -28,14 +28,33 @@ export default function ClpiAssignTasksAdminPage() {
 
   const apiUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 
+  const getAuthHeaders = (): Record<string, string> => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') || '' : '';
+    let userId = '';
+    try {
+      const userStr = typeof window !== 'undefined' ? localStorage.getItem('user') : null;
+      if (userStr) {
+        const parsed = JSON.parse(userStr);
+        const u = parsed.user || parsed;
+        userId = String(u?.user_id || u?._id || u?.id || '').trim();
+      }
+    } catch {}
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (userId) headers['x-user-id'] = userId;
+    return headers;
+  };
+
   const fetchAllData = async () => {
     setIsLoadingData(true);
+    const headers = getAuthHeaders();
     try {
-      const [tasksRes, usersRes, programsRes, cyclesRes] = await Promise.all([
-        fetch(`${apiUrl}/clpi-tasks`).catch(() => null),
-        fetch(`${apiUrl}/nhan-su`).catch(() => null),
-        fetch(`${apiUrl}/annual-programs`).catch(() => null),
-        fetch(`${apiUrl}/clpi-cycles`).catch(() => null),
+      const [tasksRes, usersRes, sysCfgRes, programsRes, cyclesRes] = await Promise.all([
+        fetch(`${apiUrl}/clpi/tasks/manage`, { headers }).catch(() => null),
+        fetch(`${apiUrl}/nhan-su`, { headers }).catch(() => null),
+        fetch(`${apiUrl}/system-config`, { headers }).catch(() => null),
+        fetch(`${apiUrl}/programs`, { headers }).catch(() => null),
+        fetch(`${apiUrl}/clpi/cycles`, { headers }).catch(() => null),
       ]);
 
       if (tasksRes && tasksRes.ok) {
@@ -45,6 +64,11 @@ export default function ClpiAssignTasksAdminPage() {
       if (usersRes && usersRes.ok) {
         const data = await usersRes.json();
         setPersonnelList(Array.isArray(data) ? data : []);
+      }
+      if (sysCfgRes && sysCfgRes.ok) {
+        const cfg = await sysCfgRes.json();
+        const groups = Array.isArray(cfg?.position_groups) ? cfg.position_groups : [];
+        setPositionGroupsList(groups);
       }
       if (programsRes && programsRes.ok) {
         const data = await programsRes.json();
@@ -76,7 +100,6 @@ export default function ClpiAssignTasksAdminPage() {
     );
   }
 
-  // Chặn cán bộ thường đi thẳng bằng URL /clpi-models/assign-tasks
   if (!canManageTasks) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-4 animate-in fade-in duration-300">
@@ -117,11 +140,14 @@ export default function ClpiAssignTasksAdminPage() {
   const handleSaveTask = async (payload: any) => {
     const isAdd = modal.mode === 'add';
     const taskId = payload._id || payload.id;
-    const url = isAdd ? `${apiUrl}/clpi-tasks` : `${apiUrl}/clpi-tasks/${taskId}`;
+    const url = isAdd ? `${apiUrl}/clpi/tasks` : `${apiUrl}/clpi/tasks/${taskId}`;
 
     const res = await fetch(url, {
       method: isAdd ? 'POST' : 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
       body: JSON.stringify(payload),
     });
 
@@ -141,9 +167,12 @@ export default function ClpiAssignTasksAdminPage() {
 
     const taskId = task._id || task.id;
     try {
-      const res = await fetch(`${apiUrl}/clpi-tasks/${taskId}`, {
+      const res = await fetch(`${apiUrl}/clpi/tasks/${taskId}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({ ...task, status: 'CANCELLED' }),
       });
       if (res.ok) {
@@ -159,6 +188,7 @@ export default function ClpiAssignTasksAdminPage() {
       <AssignTaskBoard
         tasks={tasks}
         personnelList={personnelList}
+        positionGroupsList={positionGroupsList}
         programsList={programsList}
         cyclesList={cyclesList}
         isLoading={isLoadingData}
@@ -171,6 +201,7 @@ export default function ClpiAssignTasksAdminPage() {
           mode={modal.mode}
           data={modal.data}
           personnelList={personnelList}
+          positionGroupsList={positionGroupsList}
           programsList={programsList}
           cyclesList={cyclesList}
           onClose={() => setModal({ ...modal, open: false })}

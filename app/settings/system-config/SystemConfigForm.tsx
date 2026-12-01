@@ -6,15 +6,21 @@ import CategoriesTab from "./components/CategoriesTab";
 import PermissionsTab from "./components/PermissionsTab";
 import AchievementsTab from "./components/AchievementsTab";
 import AboutTab from "./components/AboutTab";
+import { PositionGroupItem } from "./components/positions/types";
 
 interface SystemConfigFormProps {
   initialData: any;
   onSave: (data: any) => Promise<void>;
+  onRefresh?: () => Promise<void> | void;
 }
 
 type ConfigTab = 'categories' | 'permissions' | 'achievements' | 'about';
 
-export default function SystemConfigForm({ initialData, onSave }: SystemConfigFormProps) {
+export default function SystemConfigForm({
+  initialData,
+  onSave,
+  onRefresh,
+}: SystemConfigFormProps) {
   const [activeTab, setActiveTab] = useState<ConfigTab>('categories');
 
   const [years, setYears] = useState<string[]>([]);
@@ -22,12 +28,20 @@ export default function SystemConfigForm({ initialData, onSave }: SystemConfigFo
   const [semesters, setSemesters] = useState<string[]>([]);
   const [classBranches, setClassBranches] = useState<string[]>([]);
   const [documents, setDocuments] = useState<string[]>([]);
-  const [positions, setPositions] = useState<string[]>([]);
+  const [positions, setPositions] = useState<any[]>([]);
+  const [positionGroups, setPositionGroups] = useState<PositionGroupItem[]>([]);
   const [achievements, setAchievements] = useState<any[]>([]);
   const [formManagers, setFormManagers] = useState<any[]>([]);
   const [accountsList, setAccountsList] = useState<any[]>([]);
   const [contact, setContact] = useState<any>({
-    address: "", email: "", fanpage: "", introduction: "", mission: "", vocation: "", structure: "", softwareIntro: ""
+    address: "",
+    email: "",
+    fanpage: "",
+    introduction: "",
+    mission: "",
+    vocation: "",
+    structure: "",
+    softwareIntro: "",
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -35,7 +49,8 @@ export default function SystemConfigForm({ initialData, onSave }: SystemConfigFo
   useEffect(() => {
     const fetchAccounts = async () => {
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/accounts`);
+        const apiUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+        const res = await fetch(`${apiUrl}/accounts`);
         if (res.ok) {
           const data = await res.json();
           setAccountsList(Array.isArray(data) ? data : []);
@@ -56,26 +71,43 @@ export default function SystemConfigForm({ initialData, onSave }: SystemConfigFo
       setAchievements(initialData.achievements || []);
       setDocuments(initialData.documents || []);
       setPositions(initialData.positions || []);
+      setPositionGroups(
+        Array.isArray(initialData.position_groups)
+          ? initialData.position_groups
+          : Array.isArray(initialData.positionGroups)
+          ? initialData.positionGroups
+          : []
+      );
       setFormManagers(initialData.formManagers || initialData.registrationFormManagers || []);
-      setContact(initialData.contact || {
-        address: "", email: "", fanpage: "", introduction: "", mission: "", vocation: "", structure: "", softwareIntro: ""
-      });
+      setContact(
+        initialData.contact || {
+          address: "",
+          email: "",
+          fanpage: "",
+          introduction: "",
+          mission: "",
+          vocation: "",
+          structure: "",
+          softwareIntro: "",
+        }
+      );
     }
   }, [initialData]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
-    await onSave({ 
-      years, 
-      academicYears, 
-      semesters, 
-      classBranches, 
-      achievements, 
-      documents, 
+    await onSave({
+      years,
+      academicYears,
+      semesters,
+      classBranches,
+      achievements,
+      documents,
       positions,
-      formManagers, 
-      contact 
+      position_groups: positionGroups,
+      formManagers,
+      contact,
     });
     setIsSubmitting(false);
   };
@@ -89,17 +121,17 @@ export default function SystemConfigForm({ initialData, onSave }: SystemConfigFo
 
   return (
     <div className="space-y-6 text-black text-left">
-      {/* HEADER */}
       <div className="flex items-center justify-between border-b-2 border-purple-600 pb-3">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-purple-600 rounded-xl text-white shadow-lg shadow-purple-100">
             <Settings size={24} />
           </div>
-          <h2 className="text-2xl font-black uppercase text-purple-600 tracking-tight">Cấu hình tham số hệ thống</h2>
+          <h2 className="text-2xl font-black uppercase text-purple-600 tracking-tight">
+            Cấu hình tham số hệ thống
+          </h2>
         </div>
       </div>
 
-      {/* THANH ĐIỀU HƯỚNG 4 TAB */}
       <div className="flex flex-wrap items-center gap-2 bg-slate-100/80 p-1.5 rounded-2xl border border-slate-200/70 w-fit">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -118,9 +150,11 @@ export default function SystemConfigForm({ initialData, onSave }: SystemConfigFo
               <Icon size={15} />
               <span>{tab.label}</span>
               {typeof tab.count === 'number' && (
-                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
-                  isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'
-                }`}>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                    isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'
+                  }`}
+                >
                   {tab.count}
                 </span>
               )}
@@ -129,7 +163,10 @@ export default function SystemConfigForm({ initialData, onSave }: SystemConfigFo
         })}
       </div>
 
-      <form onSubmit={handleSubmit} className="overflow-hidden rounded-3xl border border-gray-100 shadow-xl bg-white p-6 space-y-8">
+      <form
+        onSubmit={handleSubmit}
+        className="overflow-hidden rounded-3xl border border-gray-100 shadow-xl bg-white p-6 space-y-8"
+      >
         {activeTab === 'categories' && (
           <CategoriesTab
             years={years}
@@ -144,6 +181,8 @@ export default function SystemConfigForm({ initialData, onSave }: SystemConfigFo
             setDocuments={setDocuments}
             positions={positions}
             setPositions={setPositions}
+            positionGroups={positionGroups}
+            onRefresh={onRefresh}
           />
         )}
 
@@ -163,18 +202,12 @@ export default function SystemConfigForm({ initialData, onSave }: SystemConfigFo
           />
         )}
 
-        {activeTab === 'about' && (
-          <AboutTab
-            contact={contact}
-            setContact={setContact}
-          />
-        )}
+        {activeTab === 'about' && <AboutTab contact={contact} setContact={setContact} />}
 
-        {/* NÚT LƯU */}
         <div className="pt-4 flex justify-end border-t border-gray-100">
-          <button 
-            type="submit" 
-            disabled={isSubmitting} 
+          <button
+            type="submit"
+            disabled={isSubmitting}
             className="w-full sm:w-auto flex items-center justify-center gap-2 bg-purple-600 text-white hover:bg-purple-700 px-8 py-3 rounded-xl font-bold shadow-lg shadow-purple-100 transition-all text-xs uppercase tracking-widest disabled:opacity-50 border-none outline-none cursor-pointer active:scale-95"
           >
             <Save size={16} /> {isSubmitting ? "Đang lưu..." : "Cập nhật cấu hình"}

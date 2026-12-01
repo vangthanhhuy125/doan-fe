@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { 
   Plus, Edit, Trash2, Search, RotateCcw, ShieldCheck, ChevronDown, 
-  User, KeyRound, GraduationCap, Building2 
+  User, GraduationCap, Building2, Layers 
 } from "lucide-react";
 import AccountsModal from "./AccountsModal";
 
@@ -34,7 +34,6 @@ const extractIntake = (cls: string, sid: string): string => {
   return '';
 };
 
-// 🟢 Trích xuất năm khóa dạng số để sắp xếp (vd: K2023 -> 2023)
 const getNumericIntake = (acc: any): number => {
   const intakeStr = acc.resolvedIntake || '';
   const match = intakeStr.match(/\d{4}/);
@@ -52,12 +51,13 @@ const getNumericIntake = (acc: any): number => {
       return 2000 + prefix;
     }
   }
-  return 9999; // Tài khoản không có khóa (như admin) sẽ nằm ở cuối trong nhóm
+  return 9999;
 };
 
 export default function AccountsTab() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedGroupFilter, setSelectedGroupFilter] = useState("");
+  const [selectedClpiGroupFilter, setSelectedClpiGroupFilter] = useState("");
   const [selectedIntakeFilter, setSelectedIntakeFilter] = useState("");
   const [selectedClassFilter, setSelectedClassFilter] = useState("");
 
@@ -94,7 +94,55 @@ export default function AccountsTab() {
     fetchData();
   }, []);
 
-  // Kết nối thông tin MSSV, Lớp, Khóa từ danh sách nhân sự sang tài khoản
+  const systemGroupsList = useMemo(
+    () => groupsList.filter((g: any) => g.scope !== 'clpi'),
+    [groupsList]
+  );
+
+  const clpiGroupsList = useMemo(
+    () =>
+      groupsList
+        .filter((g: any) => g.scope === 'clpi')
+        .sort((a: any, b: any) => (a.order ?? 99) - (b.order ?? 99)),
+    [groupsList]
+  );
+
+  const getAccountClpiGroupIds = (acc: any): string[] => {
+    const ids: string[] = [];
+    if (Array.isArray(acc.clpi_group_ids)) {
+      acc.clpi_group_ids.forEach((v: any) => {
+        const s = String(v || '').trim();
+        if (s && !ids.includes(s)) ids.push(s);
+      });
+    }
+    if (Array.isArray(acc.clpiGroupIds)) {
+      acc.clpiGroupIds.forEach((v: any) => {
+        const s = String(v || '').trim();
+        if (s && !ids.includes(s)) ids.push(s);
+      });
+    }
+    const single = String(acc.clpi_group_id || acc.clpiGroupId || '').trim();
+    if (single && !ids.includes(single)) ids.push(single);
+    return ids;
+  };
+
+  const getClpiGroupItems = (acc: any): { id: string; name: string; order: number }[] => {
+    const ids = getAccountClpiGroupIds(acc);
+    return ids
+      .map(id => {
+        const found = clpiGroupsList.find((g: any) => String(g._id || g.id) === id);
+        return found
+          ? {
+              id: String(found._id || found.id),
+              name: found.name,
+              order: Number(found.order ?? 99),
+            }
+          : null;
+      })
+      .filter((x): x is { id: string; name: string; order: number } => Boolean(x))
+      .sort((a, b) => a.order - b.order);
+  };
+
   const enrichedAccounts = useMemo(() => {
     const nsMap = new Map<string, any>();
     nhanSuList.forEach(ns => {
@@ -129,7 +177,6 @@ export default function AccountsTab() {
     });
   }, [accounts, nhanSuList]);
 
-  // Danh sách các Khóa xuất hiện trong dữ liệu
   const availableIntakes = useMemo(() => {
     const intakes = new Set<string>(["K2021", "K2022", "K2023", "K2024", "K2025", "K2026"]);
     enrichedAccounts.forEach(acc => {
@@ -138,7 +185,6 @@ export default function AccountsTab() {
     return Array.from(intakes).sort();
   }, [enrichedAccounts]);
 
-  // Danh sách các Lớp (tự động thu hẹp theo Khóa nếu đang chọn Khóa)
   const availableClasses = useMemo(() => {
     return Array.from(
       new Set(
@@ -152,14 +198,15 @@ export default function AccountsTab() {
 
   const getGroupOrder = (groupId: any) => {
     if (!groupId) return 9999;
-    const group = groupsList.find(g => String(g._id || g.id) === String(groupId));
+    const group = systemGroupsList.find(g => String(g._id || g.id) === String(groupId));
     return group ? (group.order ?? 999) : 9999;
   };
 
-  const getGroupBadgeStyle = (groupId: any, groupName: string) => {
+  const getGroupBadgeStyle = (groupId: any, groupName: string, isClpi = false) => {
     if (!groupId && !groupName) return 'bg-gray-50 text-gray-500 border-gray-200';
-    
-    const groupIndex = groupsList.findIndex(
+
+    const pool = isClpi ? clpiGroupsList : systemGroupsList;
+    const groupIndex = pool.findIndex(
       g => String(g._id || g.id) === String(groupId) || g.name === groupName
     );
 
@@ -175,7 +222,6 @@ export default function AccountsTab() {
     return BADGE_COLOR_PALETTES[Math.abs(hash) % BADGE_COLOR_PALETTES.length];
   };
 
-  // Áp dụng bộ lọc 4 tiêu chí
   const filteredAccounts = enrichedAccounts.filter(acc => {
     const s = searchTerm.toLowerCase().trim();
     const matchesSearch =
@@ -194,15 +240,27 @@ export default function AccountsTab() {
       matchesGroup = String(accGroupId) === String(selectedGroupFilter);
     }
 
+    const accClpiIds = getAccountClpiGroupIds(acc);
+    let matchesClpiGroup = true;
+    if (selectedClpiGroupFilter === "UNASSIGNED") {
+      matchesClpiGroup = accClpiIds.length === 0;
+    } else if (selectedClpiGroupFilter !== "") {
+      matchesClpiGroup = accClpiIds.includes(String(selectedClpiGroupFilter));
+    }
+
     const matchesIntake = !selectedIntakeFilter || acc.resolvedIntake === selectedIntakeFilter;
     const matchesClass = !selectedClassFilter || acc.resolvedClass === selectedClassFilter;
 
-    return matchesSearch && matchesGroup && matchesIntake && matchesClass;
+    return (
+      matchesSearch &&
+      matchesGroup &&
+      matchesClpiGroup &&
+      matchesIntake &&
+      matchesClass
+    );
   });
 
-  // 🟢 SẮP XẾP: NHÓM -> KHÓA TĂNG DẦN -> MSSV TĂNG DẦN -> TÊN
   const sortedAccounts = [...filteredAccounts].sort((a, b) => {
-    // 1. Thứ tự nhóm quyền trước
     const groupOrderA = getGroupOrder(a.group_id || a.groupId || a.permission_id);
     const groupOrderB = getGroupOrder(b.group_id || b.groupId || b.permission_id);
 
@@ -210,14 +268,12 @@ export default function AccountsTab() {
       return groupOrderA - groupOrderB;
     }
     
-    // 2. Trong mỗi nhóm: Khóa tăng dần (K2021 -> K2022 -> K2023 -> K2024...)
     const intakeA = getNumericIntake(a);
     const intakeB = getNumericIntake(b);
     if (intakeA !== intakeB) {
       return intakeA - intakeB;
     }
 
-    // 3. Trong cùng khóa: MSSV tăng dần
     const mssvA = a.resolvedSid || '';
     const mssvB = b.resolvedSid || '';
     if (mssvA || mssvB) {
@@ -227,7 +283,6 @@ export default function AccountsTab() {
       if (mssvCompare !== 0) return mssvCompare;
     }
 
-    // 4. Nếu MSSV giống nhau hoặc không có MSSV: Xếp theo tên hiển thị tiếng Việt
     return (a.displayName || "").localeCompare(b.displayName || "", 'vi');
   });
 
@@ -261,46 +316,28 @@ export default function AccountsTab() {
 
   const getGroupName = (groupId: any) => {
     if (!groupId) return null;
-    const group = groupsList.find(g => String(g._id || g.id) === String(groupId));
+    const group = systemGroupsList.find(g => String(g._id || g.id) === String(groupId));
     return group ? group.name : null;
   };
 
-  const renderPasswordCell = (password: string) => {
-    const isHashed = password?.startsWith('$2b$') || password?.startsWith('$2a$');
-    if (isHashed) {
-      return (
-        <div className="flex items-center justify-center gap-1.5">
-          <span className="font-mono text-xs text-slate-400">••••••••</span>
-          <span className="inline-flex items-center bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-md border border-emerald-200 shrink-0">
-            Đã mã hóa
-          </span>
-        </div>
-      );
-    }
-    return (
-      <div className="flex items-center justify-center gap-1.5">
-        <span className="font-mono text-xs font-bold text-slate-700">{password || '123456'}</span>
-        <span className="inline-flex items-center bg-amber-50 text-amber-700 text-[10px] font-bold px-2 py-0.5 rounded-md border border-amber-200 shrink-0">
-          Mặc định
-        </span>
-      </div>
-    );
-  };
-
-  const isFiltering = searchTerm !== "" || selectedGroupFilter !== "" || selectedIntakeFilter !== "" || selectedClassFilter !== "";
+  const isFiltering =
+    searchTerm !== "" ||
+    selectedGroupFilter !== "" ||
+    selectedClpiGroupFilter !== "" ||
+    selectedIntakeFilter !== "" ||
+    selectedClassFilter !== "";
 
   const resetFilters = () => {
     setSearchTerm("");
     setSelectedGroupFilter("");
+    setSelectedClpiGroupFilter("");
     setSelectedIntakeFilter("");
     setSelectedClassFilter("");
   };
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200 text-black">
-      {/* THANH TÌM KIẾM & BỘ LỌC ĐA NĂNG */}
-      <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col lg:flex-row items-center gap-3">
-        {/* Tìm kiếm */}
+      <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col xl:flex-row items-center gap-3">
         <div className="relative flex-1 w-full group">
           <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-[#0054a5] transition-colors" />
           <input
@@ -312,9 +349,7 @@ export default function AccountsTab() {
           />
         </div>
 
-        {/* Cụm 3 bộ lọc: Khóa - Lớp - Nhóm quyền */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full lg:w-auto">
-          {/* 1. Lọc theo Khóa */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 w-full xl:w-auto">
           <div className="relative w-full sm:w-36">
             <select
               value={selectedIntakeFilter}
@@ -333,8 +368,7 @@ export default function AccountsTab() {
             <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
 
-          {/* 2. Lọc theo Lớp */}
-          <div className="relative w-full sm:w-44">
+          <div className="relative w-full sm:w-40">
             <select
               value={selectedClassFilter}
               onChange={(e) => setSelectedClassFilter(e.target.value)}
@@ -349,16 +383,15 @@ export default function AccountsTab() {
             <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
 
-          {/* 3. Lọc theo Nhóm quyền */}
-          <div className="relative w-full sm:w-52">
+          <div className="relative w-full sm:w-48">
             <select
               value={selectedGroupFilter}
               onChange={(e) => setSelectedGroupFilter(e.target.value)}
               className="w-full p-2.5 pl-8 pr-7 bg-white rounded-xl text-xs font-bold border border-slate-200 outline-none focus:border-[#0054a5] focus:ring-2 ring-blue-100 transition-all appearance-none cursor-pointer text-slate-700 truncate shadow-2xs"
             >
-              <option value="">Tất cả nhóm quyền</option>
-              <option value="UNASSIGNED">Chưa phân nhóm</option>
-              {groupsList.map((g: any) => (
+              <option value="">Nhóm hệ thống</option>
+              <option value="UNASSIGNED">Chưa phân nhóm hệ thống</option>
+              {systemGroupsList.map((g: any) => (
                 <option key={g._id || g.id} value={g._id || g.id}>
                   {g.name}
                 </option>
@@ -367,9 +400,26 @@ export default function AccountsTab() {
             <ShieldCheck size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#0054a5] pointer-events-none" />
             <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
+
+          <div className="relative w-full sm:w-48">
+            <select
+              value={selectedClpiGroupFilter}
+              onChange={(e) => setSelectedClpiGroupFilter(e.target.value)}
+              className="w-full p-2.5 pl-8 pr-7 bg-white rounded-xl text-xs font-bold border border-slate-200 outline-none focus:border-[#0054a5] focus:ring-2 ring-blue-100 transition-all appearance-none cursor-pointer text-slate-700 truncate shadow-2xs"
+            >
+              <option value="">Nhóm quyền CLPI</option>
+              <option value="UNASSIGNED">Chưa gán nhóm CLPI</option>
+              {clpiGroupsList.map((g: any) => (
+                <option key={g._id || g.id} value={g._id || g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+            <Layers size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#0054a5] pointer-events-none" />
+            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+          </div>
         </div>
 
-        {/* Nút đặt lại bộ lọc */}
         {isFiltering && (
           <button
             onClick={resetFilters}
@@ -381,7 +431,6 @@ export default function AccountsTab() {
         )}
       </div>
 
-      {/* HEADER TỔNG SỐ VÀ NÚT CẤP TÀI KHOẢN */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <span className="text-xs font-bold text-gray-500 uppercase">
           Tổng số: <strong className="text-[#0054a5]">{sortedAccounts.length}</strong> tài khoản
@@ -394,17 +443,16 @@ export default function AccountsTab() {
         </button>
       </div>
 
-      {/* GIAO DIỆN BẢNG DESKTOP */}
       <div className="hidden md:block overflow-hidden rounded-3xl border border-slate-200 shadow-sm bg-white">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left border-collapse min-w-[760px]">
+          <table className="w-full text-sm text-left border-collapse min-w-[820px]">
             <thead className="bg-[#0054a5] text-white font-bold text-xs uppercase tracking-wider text-center">
               <tr>
                 <th className="px-4 py-4 w-14 text-center">STT</th>
                 <th className="px-5 py-4 text-left">Người sở hữu</th>
                 <th className="px-5 py-4 text-left">Tên đăng nhập</th>
                 <th className="px-5 py-4 text-center">Nhóm quyền</th>
-                <th className="px-5 py-4 text-center">Mật khẩu</th>
+                <th className="px-5 py-4 text-center">Nhóm quyền module CLPI</th>
                 <th className="px-4 py-4 text-center w-36">Thao tác</th>
               </tr>
             </thead>
@@ -412,6 +460,8 @@ export default function AccountsTab() {
               {sortedAccounts.map((item, index) => {
                 const rawGroupId = item.group_id || item.groupId || item.permission_id;
                 const groupName = getGroupName(rawGroupId);
+                const clpiGroups = getClpiGroupItems(item);
+
                 return (
                   <tr key={item._id || index} className="hover:bg-blue-50/40 transition-colors group">
                     <td className="px-4 py-3.5 text-center font-bold text-slate-400 group-hover:text-[#0054a5] transition-colors text-xs">
@@ -434,14 +484,29 @@ export default function AccountsTab() {
                     </td>
                     <td className="px-5 py-3.5 text-center">
                       {groupName ? (
-                        <span className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border ${getGroupBadgeStyle(rawGroupId, groupName)}`}>
+                        <span className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border ${getGroupBadgeStyle(rawGroupId, groupName, false)}`}>
                           <ShieldCheck size={13} /> {groupName}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-xs font-medium">Chưa phân nhóm</span>
                       )}
                     </td>
-                    <td className="px-5 py-3.5 text-center">{renderPasswordCell(item.password)}</td>
+                    <td className="px-5 py-3.5 text-center">
+                      {clpiGroups.length > 0 ? (
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                          {clpiGroups.map((cg) => (
+                            <span
+                              key={cg.id}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${getGroupBadgeStyle(cg.id, cg.name, true)}`}
+                            >
+                              <Layers size={12} /> {cg.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400 italic text-xs font-medium">Chưa gán nhóm CLPI</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3.5">
                       <div className="flex items-center justify-center gap-1.5">
                         <button 
@@ -475,12 +540,12 @@ export default function AccountsTab() {
         </div>
       </div>
 
-      {/* GIAO DIỆN MOBILE */}
       <div className="grid grid-cols-1 gap-3.5 md:hidden">
         {sortedAccounts.length > 0 ? (
           sortedAccounts.map((item, index) => {
             const rawGroupId = item.group_id || item.groupId || item.permission_id;
             const groupName = getGroupName(rawGroupId);
+            const clpiGroups = getClpiGroupItems(item);
 
             return (
               <div 
@@ -511,7 +576,7 @@ export default function AccountsTab() {
                   </div>
 
                   {groupName ? (
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${getGroupBadgeStyle(rawGroupId, groupName)} shrink-0`}>
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${getGroupBadgeStyle(rawGroupId, groupName, false)} shrink-0`}>
                       <ShieldCheck size={11} /> {groupName}
                     </span>
                   ) : (
@@ -521,11 +586,22 @@ export default function AccountsTab() {
                   )}
                 </div>
 
-                <div className="flex items-center justify-between text-xs text-slate-600 font-semibold bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                  <span className="flex items-center gap-1.5 text-slate-500">
-                    <KeyRound size={13} className="text-[#0054a5]" /> Mật khẩu:
+                <div className="flex flex-wrap items-center gap-1.5 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                  <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1 mr-1">
+                    <Layers size={12} className="text-[#0054a5]" /> CLPI:
                   </span>
-                  <div>{renderPasswordCell(item.password)}</div>
+                  {clpiGroups.length > 0 ? (
+                    clpiGroups.map((cg) => (
+                      <span
+                        key={cg.id}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${getGroupBadgeStyle(cg.id, cg.name, true)}`}
+                      >
+                        {cg.name}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-slate-400 italic text-[11px]">Chưa gán nhóm CLPI</span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
@@ -560,7 +636,8 @@ export default function AccountsTab() {
           onConfirmDelete={handleDelete}
           onSave={handleSave}
           nhanSuList={nhanSuList}
-          groupsList={groupsList}
+          groupsList={systemGroupsList}
+          clpiGroupsList={clpiGroupsList}
           accountsList={accounts}
         />
       )}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import {
   X,
   PlusCircle,
@@ -13,12 +13,14 @@ import {
   Users,
   ListChecks,
   AlertCircle,
+  Briefcase,
 } from 'lucide-react';
 
 interface Props {
   mode: 'add' | 'edit' | 'view';
   data?: any;
   personnelList: any[];
+  positionGroupsList?: any[];
   programsList: any[];
   cyclesList: any[];
   onClose: () => void;
@@ -32,10 +34,38 @@ const CLPI_INDICATORS = [
   { code: 'SDI', name: 'Phát triển cá nhân', desc: 'Tập huấn, rèn luyện kỹ năng & kỷ luật' },
 ];
 
+const extractPersonPositions = (p: any): string[] => {
+  if (Array.isArray(p?.positions) && p.positions.length > 0) {
+    return p.positions.map((item: any) => String(item).trim()).filter(Boolean);
+  }
+  const raw = p?.position || p?.chuc_vu || p?.roleTitle || '';
+  return String(raw)
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+};
+
+const extractGroupPositionNames = (group: any): string[] => {
+  const rawList =
+    group?.positions ||
+    group?.items ||
+    group?.chuc_danh_list ||
+    group?.chucDanhs ||
+    [];
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .map((item: any) => {
+      if (typeof item === 'string') return item.trim();
+      return String(item?.name || item?.title || item?.chuc_danh || '').trim();
+    })
+    .filter(Boolean);
+};
+
 export default function AssignTaskModal({
   mode,
   data,
   personnelList = [],
+  positionGroupsList = [],
   programsList = [],
   cyclesList = [],
   onClose,
@@ -63,7 +93,19 @@ export default function AssignTaskModal({
     data?.deadline ? String(data.deadline).slice(0, 10) : ''
   );
 
-  // Cán bộ chính (PRIMARY_ASSIGNEE)
+  const [assignTargetType, setAssignTargetType] = useState<'individual' | 'position_group'>(
+    data?.assignTargetType === 'position_group' ||
+      (Array.isArray(data?.targetPositionGroups) && data.targetPositionGroups.length > 0)
+      ? 'position_group'
+      : 'individual'
+  );
+
+  const [selectedPositionGroupIds, setSelectedPositionGroupIds] = useState<string[]>(
+    Array.isArray(data?.targetPositionGroupIds)
+      ? data.targetPositionGroupIds.map((id: any) => String(id))
+      : []
+  );
+
   const [primaryAssigneeId, setPrimaryAssigneeId] = useState<string>(
     data?.primaryAssigneeId || ''
   );
@@ -71,7 +113,6 @@ export default function AssignTaskModal({
   const [isAssigneeOpen, setIsAssigneeOpen] = useState(false);
   const assigneeRef = useRef<HTMLDivElement>(null);
 
-  // Cán bộ phối hợp (COLLABORATORS)
   const [collaborators, setCollaborators] = useState<{ id: string; name: string }[]>(
     Array.isArray(data?.collaborators) ? data.collaborators : []
   );
@@ -79,12 +120,12 @@ export default function AssignTaskModal({
   const [isCollabOpen, setIsCollabOpen] = useState(false);
   const collabRef = useRef<HTMLDivElement>(null);
 
-  // Chỉ số CLPI liên quan
   const [indicators, setIndicators] = useState<string[]>(
-    Array.isArray(data?.indicators) && data.indicators.length > 0 ? data.indicators : ['WPI']
+    Array.isArray(data?.indicators) && data.indicators.length > 0
+      ? data.indicators
+      : ['WPI', 'LEI', 'CEI', 'SDI']
   );
 
-  // Sản phẩm đầu ra dự kiến (ExpectedOutputs)
   const [expectedOutputs, setExpectedOutputs] = useState<string[]>(
     Array.isArray(data?.expectedOutputs) && data.expectedOutputs.length > 0
       ? data.expectedOutputs
@@ -96,6 +137,32 @@ export default function AssignTaskModal({
 
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const sortedPositionGroups = useMemo(() => {
+    return [...positionGroupsList].sort(
+      (a: any, b: any) => (a.order ?? a.thu_tu ?? 99) - (b.order ?? b.thu_tu ?? 99)
+    );
+  }, [positionGroupsList]);
+
+  const resolvedGroupPositionNames = useMemo(() => {
+    const names = new Set<string>();
+    sortedPositionGroups.forEach((g: any) => {
+      const gid = String(g._id || g.id || g.name);
+      if (selectedPositionGroupIds.includes(gid)) {
+        extractGroupPositionNames(g).forEach((posName) => names.add(posName.toLowerCase()));
+      }
+    });
+    return Array.from(names);
+  }, [sortedPositionGroups, selectedPositionGroupIds]);
+
+  const groupMatchedPersonnel = useMemo(() => {
+    if (selectedPositionGroupIds.length === 0) return [];
+    const targetSet = new Set(resolvedGroupPositionNames);
+    return personnelList.filter((p: any) => {
+      const pPos = extractPersonPositions(p).map((s) => s.toLowerCase());
+      return pPos.some((pos) => targetSet.has(pos));
+    });
+  }, [personnelList, selectedPositionGroupIds, resolvedGroupPositionNames]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -114,6 +181,13 @@ export default function AssignTaskModal({
     if (isView) return;
     setIndicators((prev) =>
       prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
+
+  const togglePositionGroup = (gid: string) => {
+    if (isView) return;
+    setSelectedPositionGroupIds((prev) =>
+      prev.includes(gid) ? prev.filter((item) => item !== gid) : [...prev, gid]
     );
   };
 
@@ -162,10 +236,46 @@ export default function AssignTaskModal({
       setErrorMsg('Vui lòng nhập tên công việc.');
       return;
     }
-    if (!primaryAssigneeId) {
-      setErrorMsg('Vui lòng chọn Cán bộ chịu trách nhiệm chính.');
-      return;
+
+    let resolvedPrimaryId = primaryAssigneeId;
+    let resolvedPrimaryName = assigneeSearch;
+    let resolvedCollaborators = collaborators;
+    let targetGroupNames: string[] = [];
+
+    if (assignTargetType === 'position_group') {
+      if (selectedPositionGroupIds.length === 0) {
+        setErrorMsg('Vui lòng chọn ít nhất 01 nhóm chức danh.');
+        return;
+      }
+      targetGroupNames = sortedPositionGroups
+        .filter((g: any) => selectedPositionGroupIds.includes(String(g._id || g.id || g.name)))
+        .map((g: any) => g.name)
+        .filter(Boolean);
+
+      if (groupMatchedPersonnel.length === 0) {
+        setErrorMsg('Không có nhân sự nào thuộc nhóm chức danh đã chọn.');
+        return;
+      }
+      const firstPerson = groupMatchedPersonnel[0];
+      resolvedPrimaryId = String(firstPerson._id || firstPerson.id);
+      resolvedPrimaryName = firstPerson.full_name || firstPerson.name || '';
+      resolvedCollaborators = groupMatchedPersonnel.slice(1).map((p: any) => ({
+        id: String(p._id || p.id),
+        name: p.full_name || p.name || '',
+      }));
+    } else {
+      if (!primaryAssigneeId) {
+        setErrorMsg('Vui lòng chọn Cán bộ chịu trách nhiệm chính.');
+        return;
+      }
+      const primaryPerson = personnelList.find(
+        (p: any) => String(p._id || p.id) === String(primaryAssigneeId)
+      );
+      resolvedPrimaryName = primaryPerson
+        ? primaryPerson.full_name || primaryPerson.name
+        : assigneeSearch;
     }
+
     if (!deadline) {
       setErrorMsg('Vui lòng chọn Hạn hoàn thành (Deadline).');
       return;
@@ -192,9 +302,6 @@ export default function AssignTaskModal({
     );
     const selectedProg = programsList.find(
       (p: any) => String(p._id || p.id) === String(activityId)
-    );
-    const primaryPerson = personnelList.find(
-      (p: any) => String(p._id || p.id) === String(primaryAssigneeId)
     );
 
     let assignedByName = data?.assignedByName || 'Ban Thường vụ Đoàn Khoa';
@@ -223,11 +330,13 @@ export default function AssignTaskModal({
         priority,
         startDate,
         deadline,
-        primaryAssigneeId: String(primaryAssigneeId),
-        primaryAssigneeName: primaryPerson
-          ? primaryPerson.full_name || primaryPerson.name
-          : assigneeSearch,
-        collaborators,
+        assignTargetType,
+        targetPositionGroupIds:
+          assignTargetType === 'position_group' ? selectedPositionGroupIds : [],
+        targetPositionGroups: assignTargetType === 'position_group' ? targetGroupNames : [],
+        primaryAssigneeId: String(resolvedPrimaryId),
+        primaryAssigneeName: resolvedPrimaryName,
+        collaborators: resolvedCollaborators,
         indicators,
         expectedOutputs: cleanOutputs,
         requireEvidence,
@@ -248,7 +357,6 @@ export default function AssignTaskModal({
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
       <div className="bg-white w-full max-w-3xl rounded-3xl shadow-2xl overflow-hidden border border-slate-100">
-        {/* HEADER */}
         <div className={`${headerBg} px-6 py-5 flex items-center justify-between text-white`}>
           <div className="flex items-center gap-3">
             <div className="p-2 bg-white/20 rounded-xl">
@@ -269,7 +377,7 @@ export default function AssignTaskModal({
                   : 'Cập nhật phân công công việc'}
               </h3>
               <p className="text-[11px] text-white/80 font-medium">
-                Gắn chu kỳ đánh giá, chỉ số năng lực, sản phẩm đầu ra và thời hạn hoàn thành
+                Phân công theo nhóm chức danh hoặc cá nhân, gắn chỉ số CLPI và thời hạn hoàn thành
               </p>
             </div>
           </div>
@@ -293,7 +401,6 @@ export default function AssignTaskModal({
             </div>
           )}
 
-          {/* TÊN CÔNG VIỆC & CHU KỲ */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="space-y-1.5 md:col-span-2">
               <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
@@ -330,7 +437,6 @@ export default function AssignTaskModal({
             </div>
           </div>
 
-          {/* CHƯƠNG TRÌNH & MÔ TẢ NGẮN */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
@@ -366,157 +472,247 @@ export default function AssignTaskModal({
             </div>
           </div>
 
-          {/* PHÂN CÔNG CÁN BỘ CHÍNH & CÁN BỘ PHỐI HỢP */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Cán bộ chính */}
-            <div className="space-y-1.5" ref={assigneeRef}>
-              <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
-                Cán bộ chịu trách nhiệm chính <span className="text-rose-500">*</span>
+          <div className="space-y-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-[11px] font-bold uppercase text-slate-600">
+                Hình thức phân công <span className="text-rose-500">*</span>
               </label>
-              <div className="relative">
-                <UserCheck
-                  size={16}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#0054a5]"
-                />
-                <input
-                  type="text"
-                  disabled={isView}
-                  value={assigneeSearch}
-                  onFocus={() => setIsAssigneeOpen(true)}
-                  onChange={(e) => {
-                    setAssigneeSearch(e.target.value);
-                    setPrimaryAssigneeId('');
-                    setIsAssigneeOpen(true);
-                  }}
-                  placeholder="Gõ tên hoặc MSSV cán bộ chính..."
-                  className="w-full p-3.5 pl-10 bg-slate-50 rounded-2xl border border-slate-200/80 focus:bg-white focus:border-[#0054a5] outline-none text-xs font-bold disabled:opacity-75"
-                />
 
-                {!isView && isAssigneeOpen && (
-                  <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-2xl shadow-xl border border-slate-200 z-50 max-h-48 overflow-y-auto py-1">
-                    {filteredPrimaryPersonnel.length > 0 ? (
-                      filteredPrimaryPersonnel.map((p: any) => {
-                        const pId = String(p._id || p.id);
-                        const pName = p.full_name || p.name;
-                        const isSelected = String(primaryAssigneeId) === pId;
-                        return (
-                          <div
-                            key={pId}
-                            onClick={() => {
-                              setPrimaryAssigneeId(pId);
-                              setAssigneeSearch(pName);
-                              setCollaborators((prev) => prev.filter((c) => c.id !== pId));
-                              setIsAssigneeOpen(false);
-                            }}
-                            className={`px-3.5 py-2.5 text-xs cursor-pointer flex items-center justify-between ${
-                              isSelected
-                                ? 'bg-blue-50 text-[#0054a5] font-bold'
-                                : 'hover:bg-slate-50 text-slate-700 font-semibold'
-                            }`}
-                          >
-                            <div>
-                              <p>{pName}</p>
-                              <p className="text-[10px] text-slate-400">
-                                {p.student_id || p.mssv} • {p.class || 'Chưa phân lớp'}
-                              </p>
-                            </div>
-                            {isSelected && <Check size={15} className="text-[#0054a5]" />}
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <div className="p-3 text-center text-xs text-slate-400 italic">
-                        Không tìm thấy cán bộ phù hợp
-                      </div>
-                    )}
-                  </div>
-                )}
+              <div className="inline-flex rounded-xl bg-white p-1 border border-slate-200">
+                <button
+                  type="button"
+                  disabled={isView}
+                  onClick={() => setAssignTargetType('individual')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all border-none cursor-pointer ${
+                    assignTargetType === 'individual'
+                      ? 'bg-[#0054a5] text-white'
+                      : 'bg-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <UserCheck size={14} /> Theo cá nhân
+                </button>
+                <button
+                  type="button"
+                  disabled={isView}
+                  onClick={() => setAssignTargetType('position_group')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all border-none cursor-pointer ${
+                    assignTargetType === 'position_group'
+                      ? 'bg-[#0054a5] text-white'
+                      : 'bg-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Briefcase size={14} /> Theo nhóm chức danh
+                </button>
               </div>
             </div>
 
-            {/* Cán bộ phối hợp */}
-            <div className="space-y-1.5" ref={collabRef}>
-              <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
-                Cán bộ phối hợp (Tùy chọn)
-              </label>
-              <div className="relative">
-                <div
-                  onClick={() => !isView && setIsCollabOpen(true)}
-                  className="w-full min-h-[46px] p-2 pl-10 bg-slate-50 rounded-2xl border border-slate-200/80 focus-within:bg-white focus-within:border-[#0054a5] flex flex-wrap items-center gap-1.5"
-                >
-                  <Users size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                  {collaborators.map((c) => (
-                    <span
-                      key={c.id}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 text-[#0054a5] border border-blue-200 text-[11px] font-bold"
-                    >
-                      {c.name}
-                      {!isView && (
+            {assignTargetType === 'position_group' ? (
+              <div className="space-y-2.5 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {sortedPositionGroups.length > 0 ? (
+                    sortedPositionGroups.map((g: any) => {
+                      const gid = String(g._id || g.id || g.name);
+                      const active = selectedPositionGroupIds.includes(gid);
+                      const groupPos = extractGroupPositionNames(g);
+                      return (
                         <button
+                          key={gid}
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setCollaborators(collaborators.filter((item) => item.id !== c.id));
-                          }}
-                          className="border-none bg-transparent text-[#0054a5] cursor-pointer p-0 flex items-center"
+                          disabled={isView}
+                          onClick={() => togglePositionGroup(gid)}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                            active
+                              ? 'bg-blue-50 text-[#0054a5] border-[#0054a5]'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                          }`}
                         >
-                          <X size={12} />
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold">{g.name}</span>
+                            <div
+                              className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
+                                active ? 'bg-[#0054a5] text-white' : 'border border-slate-300'
+                              }`}
+                            >
+                              {active && <Check size={11} />}
+                            </div>
+                          </div>
+                          {groupPos.length > 0 && (
+                            <p className="text-[10px] text-slate-400 mt-1 truncate">
+                              {groupPos.join(', ')}
+                            </p>
+                          )}
                         </button>
-                      )}
+                      );
+                    })
+                  ) : (
+                    <span className="text-xs text-slate-400 italic col-span-2">
+                      Chưa có danh mục nhóm chức danh.
                     </span>
-                  ))}
-                  {!isView && (
-                    <input
-                      type="text"
-                      value={collabSearch}
-                      onFocus={() => setIsCollabOpen(true)}
-                      onChange={(e) => {
-                        setCollabSearch(e.target.value);
-                        setIsCollabOpen(true);
-                      }}
-                      placeholder={collaborators.length === 0 ? 'Thêm người phối hợp...' : ''}
-                      className="flex-1 min-w-[100px] bg-transparent text-xs font-semibold outline-none py-1"
-                    />
                   )}
                 </div>
 
-                {!isView && isCollabOpen && (
-                  <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-2xl shadow-xl border border-slate-200 z-50 max-h-44 overflow-y-auto py-1">
-                    {filteredCollabPersonnel.length > 0 ? (
-                      filteredCollabPersonnel.map((p: any) => {
-                        const pId = String(p._id || p.id);
-                        const pName = p.full_name || p.name;
-                        return (
-                          <div
-                            key={pId}
-                            onClick={() => {
-                              setCollaborators([...collaborators, { id: pId, name: pName }]);
-                              setCollabSearch('');
-                            }}
-                            className="px-3.5 py-2 text-xs hover:bg-slate-50 cursor-pointer flex items-center justify-between font-semibold text-slate-700"
-                          >
-                            <span>
-                              {pName}{' '}
-                              <span className="text-[10px] text-slate-400">
-                                ({p.student_id || p.mssv})
-                              </span>
-                            </span>
-                            <Plus size={14} className="text-[#0054a5]" />
+                {selectedPositionGroupIds.length > 0 && (
+                  <p className="text-xs font-semibold text-slate-600 bg-white px-3 py-2 rounded-xl border border-slate-200">
+                    Áp dụng cho <strong className="text-[#0054a5]">{groupMatchedPersonnel.length}</strong> nhân sự thuộc nhóm chức danh đã chọn
+                    {groupMatchedPersonnel.length > 0 && (
+                      <span className="text-slate-400">
+                        {' '}
+                        ({groupMatchedPersonnel.map((p: any) => p.full_name || p.name).join(', ')})
+                      </span>
+                    )}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                <div className="space-y-1.5" ref={assigneeRef}>
+                  <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
+                    Cán bộ chịu trách nhiệm chính <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <UserCheck
+                      size={16}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#0054a5]"
+                    />
+                    <input
+                      type="text"
+                      disabled={isView}
+                      value={assigneeSearch}
+                      onFocus={() => setIsAssigneeOpen(true)}
+                      onChange={(e) => {
+                        setAssigneeSearch(e.target.value);
+                        setPrimaryAssigneeId('');
+                        setIsAssigneeOpen(true);
+                      }}
+                      placeholder="Gõ tên hoặc MSSV cán bộ chính..."
+                      className="w-full p-3.5 pl-10 bg-white rounded-2xl border border-slate-200/80 focus:bg-white focus:border-[#0054a5] outline-none text-xs font-bold disabled:opacity-75"
+                    />
+
+                    {!isView && isAssigneeOpen && (
+                      <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-2xl shadow-xl border border-slate-200 z-50 max-h-48 overflow-y-auto py-1">
+                        {filteredPrimaryPersonnel.length > 0 ? (
+                          filteredPrimaryPersonnel.map((p: any) => {
+                            const pId = String(p._id || p.id);
+                            const pName = p.full_name || p.name;
+                            const isSelected = String(primaryAssigneeId) === pId;
+                            return (
+                              <div
+                                key={pId}
+                                onClick={() => {
+                                  setPrimaryAssigneeId(pId);
+                                  setAssigneeSearch(pName);
+                                  setCollaborators((prev) => prev.filter((c) => c.id !== pId));
+                                  setIsAssigneeOpen(false);
+                                }}
+                                className={`px-3.5 py-2.5 text-xs cursor-pointer flex items-center justify-between ${
+                                  isSelected
+                                    ? 'bg-blue-50 text-[#0054a5] font-bold'
+                                    : 'hover:bg-slate-50 text-slate-700 font-semibold'
+                                }`}
+                              >
+                                <div>
+                                  <p>{pName}</p>
+                                  <p className="text-[10px] text-slate-400">
+                                    {p.student_id || p.mssv} • {p.class || 'Chưa phân lớp'}
+                                  </p>
+                                </div>
+                                {isSelected && <Check size={15} className="text-[#0054a5]" />}
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div className="p-3 text-center text-xs text-slate-400 italic">
+                            Không tìm thấy cán bộ phù hợp
                           </div>
-                        );
-                      })
-                    ) : (
-                      <div className="p-3 text-center text-xs text-slate-400 italic">
-                        Không còn cán bộ khả dụng
+                        )}
                       </div>
                     )}
                   </div>
-                )}
+                </div>
+
+                <div className="space-y-1.5" ref={collabRef}>
+                  <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
+                    Cán bộ phối hợp (Tùy chọn)
+                  </label>
+                  <div className="relative">
+                    <div
+                      onClick={() => !isView && setIsCollabOpen(true)}
+                      className="w-full min-h-[46px] p-2 pl-10 bg-white rounded-2xl border border-slate-200/80 focus-within:bg-white focus-within:border-[#0054a5] flex flex-wrap items-center gap-1.5"
+                    >
+                      <Users size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
+                      {collaborators.map((c) => (
+                        <span
+                          key={c.id}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 text-[#0054a5] border border-blue-200 text-[11px] font-bold"
+                        >
+                          {c.name}
+                          {!isView && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCollaborators(collaborators.filter((item) => item.id !== c.id));
+                              }}
+                              className="border-none bg-transparent text-[#0054a5] cursor-pointer p-0 flex items-center"
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                      {!isView && (
+                        <input
+                          type="text"
+                          value={collabSearch}
+                          onFocus={() => setIsCollabOpen(true)}
+                          onChange={(e) => {
+                            setCollabSearch(e.target.value);
+                            setIsCollabOpen(true);
+                          }}
+                          placeholder={collaborators.length === 0 ? 'Thêm người phối hợp...' : ''}
+                          className="flex-1 min-w-[100px] bg-transparent text-xs font-semibold outline-none py-1"
+                        />
+                      )}
+                    </div>
+
+                    {!isView && isCollabOpen && (
+                      <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-2xl shadow-xl border border-slate-200 z-50 max-h-44 overflow-y-auto py-1">
+                        {filteredCollabPersonnel.length > 0 ? (
+                          filteredCollabPersonnel.map((p: any) => {
+                            const pId = String(p._id || p.id);
+                            const pName = p.full_name || p.name;
+                            return (
+                              <div
+                                key={pId}
+                                onClick={() => {
+                                  setCollaborators([...collaborators, { id: pId, name: pName }]);
+                                  setCollabSearch('');
+                                }}
+                                className="px-3.5 py-2 text-xs hover:bg-slate-50 cursor-pointer flex items-center justify-between font-semibold text-slate-700"
+                              >
+                                <span>
+                                  {pName}{' '}
+                                  <span className="text-[10px] text-slate-400">
+                                    ({p.student_id || p.mssv})
+                                  </span>
+                                </span>
+                                <Plus size={14} className="text-[#0054a5]" />
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div className="p-3 text-center text-xs text-slate-400 italic">
+                            Không còn cán bộ khả dụng
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* THỜI GIAN & ĐỘ ƯU TIÊN */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1.5">
               <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
@@ -563,11 +759,15 @@ export default function AssignTaskModal({
             </div>
           </div>
 
-          {/* CHỈ SỐ CLPI LIÊN QUAN */}
           <div className="space-y-2">
-            <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
-              Chỉ số CLPI căn cứ đánh giá <span className="text-rose-500">*</span>
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
+                Chỉ số CLPI căn cứ đánh giá (Chọn 1 hoặc nhiều trong 4 chỉ số) <span className="text-rose-500">*</span>
+              </label>
+              <span className="text-[11px] font-bold text-[#0054a5]">
+                Đã chọn {indicators.length} / 4 chỉ số
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               {CLPI_INDICATORS.map((ind) => {
                 const checked = indicators.includes(ind.code);
@@ -609,7 +809,6 @@ export default function AssignTaskModal({
             </div>
           </div>
 
-          {/* MÔ TẢ CÔNG VIỆC & YÊU CẦU */}
           <div className="space-y-1.5">
             <label className="text-[11px] font-bold uppercase text-slate-500 ml-1">
               Mô tả công việc & Yêu cầu chi tiết <span className="text-rose-500">*</span>
@@ -624,7 +823,6 @@ export default function AssignTaskModal({
             />
           </div>
 
-          {/* SẢN PHẨM ĐẦU RA DỰ KIẾN */}
           <div className="space-y-2 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/70">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-bold uppercase text-slate-600 flex items-center gap-1.5">
@@ -684,7 +882,6 @@ export default function AssignTaskModal({
             </label>
           </div>
 
-          {/* FOOTER NÚT HÀNH ĐỘNG */}
           {!isView && (
             <div className="pt-4 flex justify-end gap-3 border-t border-slate-100">
               <button

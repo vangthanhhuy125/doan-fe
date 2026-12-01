@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   ClipboardCheck,
   Plus,
@@ -22,6 +22,7 @@ import {
 interface Props {
   tasks: any[];
   personnelList: any[];
+  positionGroupsList?: any[];
   programsList: any[];
   cyclesList: any[];
   isLoading: boolean;
@@ -53,6 +54,7 @@ const INDICATOR_COLORS: Record<string, string> = {
 export default function AssignTaskBoard({
   tasks = [],
   personnelList = [],
+  positionGroupsList = [],
   programsList = [],
   cyclesList = [],
   isLoading,
@@ -61,10 +63,17 @@ export default function AssignTaskBoard({
 }: Props) {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCycle, setFilterCycle] = useState('');
+  const [filterPositionGroup, setFilterPositionGroup] = useState('');
   const [filterAssignee, setFilterAssignee] = useState('');
   const [filterProgram, setFilterProgram] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [filterIndicator, setFilterIndicator] = useState('');
+
+  const sortedPositionGroups = useMemo(() => {
+    return [...positionGroupsList].sort(
+      (a: any, b: any) => (a.order ?? a.thu_tu ?? 99) - (b.order ?? b.thu_tu ?? 99)
+    );
+  }, [positionGroupsList]);
 
   const getEffectiveStatus = (task: any) => {
     if (task.status === 'CANCELLED') return 'CANCELLED';
@@ -103,6 +112,12 @@ export default function AssignTaskBoard({
     const assigneeNameMatch = (task.primaryAssigneeName || '').toLowerCase().includes(q);
 
     const cycleMatch = !filterCycle || String(task.cycleId) === String(filterCycle);
+    const positionGroupMatch =
+      !filterPositionGroup ||
+      (Array.isArray(task.targetPositionGroupIds) &&
+        task.targetPositionGroupIds.map((id: any) => String(id)).includes(String(filterPositionGroup))) ||
+      (Array.isArray(task.targetPositionGroups) &&
+        task.targetPositionGroups.includes(filterPositionGroup));
     const assigneeMatch =
       !filterAssignee || String(task.primaryAssigneeId) === String(filterAssignee);
     const programMatch = !filterProgram || String(task.activityId) === String(filterProgram);
@@ -114,6 +129,7 @@ export default function AssignTaskBoard({
     return (
       (!q || titleMatch || programNameMatch || assigneeNameMatch) &&
       cycleMatch &&
+      positionGroupMatch &&
       assigneeMatch &&
       programMatch &&
       statusMatch &&
@@ -124,6 +140,7 @@ export default function AssignTaskBoard({
   const resetFilters = () => {
     setSearchTerm('');
     setFilterCycle('');
+    setFilterPositionGroup('');
     setFilterAssignee('');
     setFilterProgram('');
     setFilterStatus('');
@@ -167,7 +184,6 @@ export default function AssignTaskBoard({
 
   return (
     <section className="space-y-6">
-      {/* HEADER QUẢN TRỊ BTV */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-[#0054a5] pb-3.5">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-[#0054a5] rounded-2xl text-white shadow-md shadow-blue-500/20 shrink-0">
@@ -183,7 +199,7 @@ export default function AssignTaskBoard({
               </span>
             </div>
             <p className="text-xs text-slate-400 font-semibold mt-0.5">
-              Phân công nhiệm vụ cho cán bộ BCH, gắn chỉ số đánh giá CLPI và giám sát tiến độ toàn khoa
+              Phân công theo nhóm chức danh hoặc cá nhân, gắn chỉ số CLPI và giám sát tiến độ toàn khoa
             </p>
           </div>
         </div>
@@ -197,7 +213,6 @@ export default function AssignTaskBoard({
         </button>
       </div>
 
-      {/* 4 THẺ KPI */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
           <div>
@@ -248,9 +263,8 @@ export default function AssignTaskBoard({
         </div>
       </div>
 
-      {/* BỘ LỌC */}
-      <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-        <div className="relative sm:col-span-2 lg:col-span-1">
+      <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
+        <div className="relative">
           <Search
             size={16}
             className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
@@ -274,10 +288,29 @@ export default function AssignTaskBoard({
             onChange={(e) => setFilterCycle(e.target.value)}
             className="w-full pl-10 pr-6 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-[#0054a5] cursor-pointer"
           >
-            <option value="">Tất cả chu kỳ CLPI</option>
+            <option value="">Tất cả chu kỳ</option>
             {cyclesList.map((c: any) => (
               <option key={c._id || c.id} value={c._id || c.id}>
                 {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="relative">
+          <Filter
+            size={15}
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <select
+            value={filterPositionGroup}
+            onChange={(e) => setFilterPositionGroup(e.target.value)}
+            className="w-full pl-10 pr-6 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-[#0054a5] cursor-pointer"
+          >
+            <option value="">Nhóm chức danh</option>
+            {sortedPositionGroups.map((g: any) => (
+              <option key={g._id || g.id || g.name} value={g._id || g.id || g.name}>
+                {g.name}
               </option>
             ))}
           </select>
@@ -293,7 +326,7 @@ export default function AssignTaskBoard({
             onChange={(e) => setFilterAssignee(e.target.value)}
             className="w-full pl-10 pr-6 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-[#0054a5] cursor-pointer"
           >
-            <option value="">Tất cả cán bộ chính</option>
+            <option value="">Cá nhân phụ trách</option>
             {personnelList.map((p: any) => (
               <option key={p._id || p.id} value={p._id || p.id}>
                 {p.full_name || p.name} ({p.student_id || p.mssv})
@@ -312,7 +345,7 @@ export default function AssignTaskBoard({
             onChange={(e) => setFilterProgram(e.target.value)}
             className="w-full pl-10 pr-6 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-[#0054a5] cursor-pointer"
           >
-            <option value="">Tất cả chương trình</option>
+            <option value="">Chương trình</option>
             {programsList.map((prog: any) => (
               <option key={prog._id || prog.id} value={prog._id || prog.id}>
                 {prog.title || prog.name}
@@ -331,7 +364,7 @@ export default function AssignTaskBoard({
             onChange={(e) => setFilterIndicator(e.target.value)}
             className="w-full pl-10 pr-6 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-[#0054a5] cursor-pointer"
           >
-            <option value="">Tất cả chỉ số CLPI</option>
+            <option value="">Chỉ số CLPI</option>
             <option value="WPI">WPI - Hoàn thành NV</option>
             <option value="LEI">LEI - Điều hành, phối hợp</option>
             <option value="CEI">CEI - Tương tác tổ chức</option>
@@ -355,6 +388,7 @@ export default function AssignTaskBoard({
 
           {(searchTerm ||
             filterCycle ||
+            filterPositionGroup ||
             filterAssignee ||
             filterProgram ||
             filterStatus ||
@@ -371,7 +405,6 @@ export default function AssignTaskBoard({
         </div>
       </div>
 
-      {/* BẢNG DANH SÁCH CÔNG VIỆC */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse min-w-[1000px]">
@@ -379,7 +412,7 @@ export default function AssignTaskBoard({
               <tr>
                 <th className="py-4 px-4 w-12 text-center">STT</th>
                 <th className="py-4 px-4">Nhiệm vụ & Chương trình</th>
-                <th className="py-4 px-4">Cán bộ thực hiện</th>
+                <th className="py-4 px-4">Đối tượng nhận việc</th>
                 <th className="py-4 px-4 text-center">Chỉ số CLPI</th>
                 <th className="py-4 px-4 text-center">Deadline</th>
                 <th className="py-4 px-4 w-36">Tiến độ</th>
@@ -405,6 +438,9 @@ export default function AssignTaskBoard({
                   const collabCount = Array.isArray(task.collaborators)
                     ? task.collaborators.length
                     : 0;
+                  const targetGroups: string[] = Array.isArray(task.targetPositionGroups)
+                    ? task.targetPositionGroups
+                    : [];
 
                   return (
                     <tr
@@ -444,13 +480,33 @@ export default function AssignTaskBoard({
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <p className="font-bold text-slate-800">
-                          {task.primaryAssigneeName || '---'}
-                        </p>
-                        {collabCount > 0 && (
-                          <p className="text-[11px] text-slate-400 font-medium mt-0.5">
-                            + {collabCount} cán bộ phối hợp
-                          </p>
+                        {targetGroups.length > 0 ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap gap-1">
+                              {targetGroups.map((grp) => (
+                                <span
+                                  key={grp}
+                                  className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                                >
+                                  {grp}
+                                </span>
+                              ))}
+                            </div>
+                            <p className="text-[11px] text-slate-500 font-semibold">
+                              {1 + collabCount} cán bộ ({task.primaryAssigneeName || '---'})
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="font-bold text-slate-800">
+                              {task.primaryAssigneeName || '---'}
+                            </p>
+                            {collabCount > 0 && (
+                              <p className="text-[11px] text-slate-400 font-medium mt-0.5">
+                                + {collabCount} cán bộ phối hợp
+                              </p>
+                            )}
+                          </>
                         )}
                       </td>
 

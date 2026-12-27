@@ -64,17 +64,18 @@ export default function SubmitRegistrationModal({
   const isLeadershipOptionAllowed = (selectedDept: string | undefined, option: string) => {
     if (!selectedDept) return false;
     const optLower = option.toLowerCase();
-    const isException = 
-      optLower.includes('tổ chức') || 
-      optLower.includes('btc') || 
-      optLower.includes('mentor') || 
+    const isException =
+      optLower.includes('tổ chức') ||
+      optLower.includes('btc') ||
+      optLower.includes('bod') ||
+      optLower.includes('mentor') ||
       optLower.includes('cố vấn');
 
     if (isException) return true;
 
     const cleanDept = selectedDept.replace(/^Ban\s+/i, '').trim().toLowerCase();
     const cleanOption = option
-      .replace(/^(Phó\s+trưởng|Trưởng|Phó)\s+(Ban\s+)?/i, '')
+      .replace(/^(Phó\s+trưởng|Trưởng|Phó|Support|Hỗ\s+trợ)\s+(Ban\s+)?/i, '')
       .trim()
       .toLowerCase();
 
